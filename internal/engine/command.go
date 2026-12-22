@@ -1,0 +1,90 @@
+// Package engine runs whisper-server or parakeet-server as a child process.
+package engine
+
+import (
+	"os"
+	"runtime"
+	"strconv"
+	"strings"
+
+	"github.com/bithyte/stt-relay/internal/config"
+)
+
+// Command returns the arguments and the environment to run c's engine with,
+// listening on the loopback port and keeping uploads in tmpDir.
+func Command(c config.Config, port int, tmpDir string) (args, env []string) {
+	args = []string{"--host", "127.0.0.1", "--port", strconv.Itoa(port)}
+	if c.Engine == "parakeet" {
+		args = append(args, parakeetArgs(c, tmpDir)...)
+	} else {
+		args = append(args, whisperArgs(c, tmpDir)...)
+	}
+	return args, prependPath(os.Environ(), c.FFmpegDir, runtime.GOOS == "windows")
+}
+
+func whisperArgs(c config.Config, tmpDir string) []string {
+	language := c.Language
+	if language == "" {
+		language = "auto" // the engine's default is en, which translates
+	}
+	args := []string{
+		"-m", c.Model,
+		"-t", strconv.Itoa(c.Threads),
+		"--convert",
+		"--tmp-dir", tmpDir,
+		"-bs", strconv.Itoa(c.Whisper.BeamSize),
+		"-mc", strconv.Itoa(c.Whisper.MaxContext),
+		"-ml", "100000", // natural segments, not wrapped at 60 characters
+		"-nlp", // no extra language detection pass per reply
+		"-l", language,
+	}
+	if c.Whisper.VAD {
+		args = append(args, "--vad", "-vm", c.VADModel)
+	}
+	if c.GPU {
+		return append(args, "-dev", strconv.Itoa(c.GPUDevice))
+	}
+	return append(args, "-ng")
+}
+
+func parakeetArgs(c config.Config, tmpDir string) []string {
+	args := []string{
+		"--model", c.Model,
+		"--threads", strconv.Itoa(c.Threads),
+		"--tmp-dir", tmpDir,
+		"--max-upload-mb", strconv.Itoa(c.MaxUploadMB),
+	}
+	if c.GPU {
+		return append(args, "--gpu-device", strconv.Itoa(c.GPUDevice))
+	}
+	return append(args, "--no-gpu")
+}
+
+// prependPath returns env with dir first on PATH, whose place and spelling it
+// keeps. With foldCase, for Windows, "Path" is PATH too.
+func prependPath(env []string, dir string, foldCase bool) []string {
+	if dir == "" {
+		return env
+	}
+	out := make([]string, 0, len(env)+1)
+	found := false
+	for _, kv := range env {
+		key, value, _ := strings.Cut(kv, "=")
+		if key != "PATH" && !(foldCase && strings.EqualFold(key, "PATH")) {
+			out = append(out, kv)
+			continue
+		}
+		if found {
+			continue // a second PATH could win over the first
+		}
+		found = true
+		if value != "" { // an empty entry would be the current directory
+			value = string(os.PathListSeparator) + value
+		}
+		out = append(out, key+"="+dir+value)
+	}
+	if !found {
+		out = append(out, "PATH="+dir)
+	}
+	return out
+}
