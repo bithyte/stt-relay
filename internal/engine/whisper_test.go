@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/bithyte/stt-relay/internal/transcript"
@@ -15,6 +16,94 @@ func TestWhisperWords(t *testing.T) {
 		{Word: "importantă,", Start: 2, End: 2.9},
 	})
 	wantSegments(t, got.Segments, []transcript.Segment{{ID: 0, Start: 1.2, End: 2.9, Text: "componentă importantă,"}})
+}
+
+// Speech stops at about 30.3 and resumes at 51.1, with tokens in the pause or
+// across it.
+func TestWhisperPauses(t *testing.T) {
+	type (
+		tokens   = []whisperToken
+		segments = []transcript.Segment
+		words    = []transcript.Word
+	)
+	for _, tt := range []struct {
+		name   string
+		tokens tokens
+		segs   segments
+		words  words
+	}{
+		{"late full stop",
+			tokens{tok(" pauza", 28, 30.1), tok(".", 50.9, 51.1), tok(" Da", 51.1, 51.5)},
+			segments{{ID: 0, Start: 28, End: 30.1, Text: "pauza."}, {ID: 1, Start: 51.1, End: 51.5, Text: "Da"}},
+			words{{Word: "pauza.", Start: 28, End: 30.1}, {Word: "Da", Start: 51.1, End: 51.5}}},
+		{"full stop across the pause",
+			tokens{tok(" pauza", 28, 30.3), tok(".", 30.3, 51.1), tok(" Da", 51.1, 51.5)},
+			segments{{ID: 0, Start: 28, End: 30.3, Text: "pauza."}, {ID: 1, Start: 51.1, End: 51.5, Text: "Da"}},
+			words{{Word: "pauza.", Start: 28, End: 30.3}, {Word: "Da", Start: 51.1, End: 51.5}}},
+		{"two marks at the end",
+			tokens{tok(" pauza", 28, 30.1), tok(".", 30.1, 30.3), tok("\"", 30.3, 51.1), tok(" Da", 51.1, 51.5)},
+			segments{{ID: 0, Start: 28, End: 30.3, Text: "pauza.\""}, {ID: 1, Start: 51.1, End: 51.5, Text: "Da"}},
+			words{{Word: "pauza.\"", Start: 28, End: 30.3}, {Word: "Da", Start: 51.1, End: 51.5}}},
+		{"opening quote",
+			tokens{tok(" pauza", 28, 30), tok(".", 30, 30.1), tok(" \"", 30.1, 30.3), tok("Da", 51.1, 51.5), tok(" bine", 51.5, 53)},
+			segments{{ID: 0, Start: 28, End: 30.1, Text: "pauza."}, {ID: 1, Start: 51.1, End: 53, Text: "\"Da bine"}},
+			words{{Word: "pauza.", Start: 28, End: 30.1}, {Word: "\"Da", Start: 51.1, End: 51.5}, {Word: "bine", Start: 51.5, End: 53}}},
+		{"dash before a word",
+			tokens{tok(" pauza", 28, 30), tok(".", 30, 30.1), tok(" -", 30.1, 30.3), tok("Da", 51.1, 51.5), tok(" bine", 51.5, 53)},
+			segments{{ID: 0, Start: 28, End: 30.1, Text: "pauza."}, {ID: 1, Start: 51.1, End: 53, Text: "-Da bine"}},
+			words{{Word: "pauza.", Start: 28, End: 30.1}, {Word: "-Da", Start: 51.1, End: 51.5}, {Word: "bine", Start: 51.5, End: 53}}},
+		{"opening quote across the pause",
+			tokens{tok(" pauza", 28, 30.3), tok(" \"", 30.3, 51.1), tok("Da", 51.1, 51.5)},
+			segments{{ID: 0, Start: 28, End: 30.3, Text: "pauza"}, {ID: 1, Start: 51.1, End: 51.5, Text: "\"Da"}},
+			words{{Word: "pauza", Start: 28, End: 30.3}, {Word: "\"Da", Start: 51.1, End: 51.5}}},
+		{"dash as a word across the pause",
+			tokens{tok(" pauza", 28, 30.3), tok(" -", 30.3, 51.1), tok(" Da", 51.1, 51.5)},
+			segments{{ID: 0, Start: 28, End: 30.3, Text: "pauza -"}, {ID: 1, Start: 51.1, End: 51.5, Text: "Da"}},
+			words{{Word: "pauza", Start: 28, End: 30.3}, {Word: "-", Start: 30.3, End: 30.3}, {Word: "Da", Start: 51.1, End: 51.5}}},
+		{"blank token",
+			tokens{tok(" unu", 28, 30), tok(" ", 30, 30.3), tok("5", 51.1, 53)},
+			segments{{ID: 0, Start: 28, End: 30, Text: "unu"}, {ID: 1, Start: 51.1, End: 53, Text: "5"}},
+			words{{Word: "unu", Start: 28, End: 30}, {Word: "5", Start: 51.1, End: 53}}},
+		{"Chinese",
+			tokens{tok("你好", 28, 30.3), tok("世界", 51.1, 53)},
+			segments{{ID: 0, Start: 28, End: 30.3, Text: "你好"}, {ID: 1, Start: 51.1, End: 53, Text: "世界"}},
+			words{{Word: "你好", Start: 28, End: 30.3}, {Word: "世界", Start: 51.1, End: 53}}},
+		{"Chinese with a full stop across the pause",
+			tokens{tok("你好", 28, 30.3), tok("。", 30.3, 51.1), tok("世", 51.1, 52), tok("界", 52, 53)},
+			segments{{ID: 0, Start: 28, End: 30.3, Text: "你好。"}, {ID: 1, Start: 51.1, End: 53, Text: "世界"}},
+			words{{Word: "你好。", Start: 28, End: 30.3}, {Word: "世界", Start: 51.1, End: 53}}},
+		{"Thai",
+			tokens{tok("สวัสดี", 28, 30.3), tok("ครับ", 51.1, 53)},
+			segments{{ID: 0, Start: 28, End: 30.3, Text: "สวัสดี"}, {ID: 1, Start: 51.1, End: 53, Text: "ครับ"}},
+			words{{Word: "สวัสดี", Start: 28, End: 30.3}, {Word: "ครับ", Start: 51.1, End: 53}}},
+		{"Chinese with a shorter pause",
+			tokens{tok("你好", 28, 30.3), tok("世界", 32.2, 33)},
+			segments{{ID: 0, Start: 28, End: 33, Text: "你好世界"}},
+			words{{Word: "你好世界", Start: 28, End: 33}}},
+		{"inside a word",
+			tokens{tok(" compo", 28, 30.3), tok("nentă", 51.1, 51.5)},
+			segments{{ID: 0, Start: 28, End: 51.5, Text: "componentă"}},
+			words{{Word: "componentă", Start: 28, End: 51.5}}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			text := ""
+			for _, tk := range tt.tokens {
+				text += tk.Word
+			}
+			got := whisper(t, whisperSegment{Start: 28, End: 53, Text: text, Words: tt.tokens})
+			wantSegments(t, got.Segments, tt.segs)
+			wantWords(t, got.Words, tt.words)
+			if want := strings.TrimSpace(text); got.Text != want {
+				t.Errorf("text %q, want %q", got.Text, want)
+			}
+		})
+	}
+}
+
+// Without a word to take times from, the engine's own are better.
+func TestWhisperOnlyPunctuation(t *testing.T) {
+	got := whisper(t, whisperSegment{Start: 3, End: 9, Text: " ...", Words: []whisperToken{tok(" ...", 3, 9)}})
+	wantSegments(t, got.Segments, []transcript.Segment{{ID: 0, Start: 3, End: 9, Text: "..."}})
 }
 
 // The first token of a segment starts a word without a leading space too.
@@ -104,6 +193,9 @@ func TestWhisperNoSpeech(t *testing.T) {
 		got, err := p.Transcribe(t.Context(), Input{Path: inputFile(t), Language: tt.asked})
 		if err != nil {
 			t.Fatal(err)
+		}
+		if got.Segments == nil {
+			t.Error("the segments are nil, which is null in JSON")
 		}
 		if got.Language != tt.want || got.Text != "" || len(got.Segments) != 0 {
 			t.Errorf("asked for %q, got %+v, want language %q", tt.asked, got, tt.want)
