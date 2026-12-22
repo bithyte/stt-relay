@@ -50,7 +50,8 @@ checkout() {
 # The paths end up in the binaries, so they are the same each time.
 work=$outdir/build-$target
 mkdir "$work" || { echo "another build is running, or one was killed and left it behind" >&2; exit 1; }
-trap 'rm -rf "${work:?}"' EXIT
+# On Windows a file may still be held open. That mustn't fail a finished build.
+trap 'rm -rf "${work:?}" || true' EXIT
 whisper=$work/whisper.cpp
 parakeet=$work/parakeet-server
 
