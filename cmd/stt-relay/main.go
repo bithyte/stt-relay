@@ -90,8 +90,7 @@ func parseFlags(flags *flag.FlagSet, args []string, stderr io.Writer) (code int,
 // fail reports err and returns the exit code it calls for.
 func fail(stderr io.Writer, err error) int {
 	fmt.Fprintln(stderr, "stt-relay:", err)
-	var model *install.ModelError
-	if errors.As(err, &model) {
+	if errors.Is(err, install.ErrUsage) {
 		return 2
 	}
 	return 1

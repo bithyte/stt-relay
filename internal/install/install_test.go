@@ -272,6 +272,26 @@ func TestInstallTwice(t *testing.T) {
 	}
 }
 
+// A run that stopped between the download and the end of the unpack leaves the
+// archive and no engine dir.
+func TestInstallUnpacksDownloadedArchive(t *testing.T) {
+	f := newFixture(t, "linux-x64-cpu")
+	engineDir, _ := f.dirs()
+	downloads := filepath.Join(f.o.DataDir, "downloads")
+	if err := os.MkdirAll(downloads, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	archive := filepath.Join(downloads, filepath.Base(engineDir)+".tar.gz")
+	if err := os.WriteFile(archive, f.files["/whisper.tar.gz"], 0o644); err != nil {
+		t.Fatal(err)
+	}
+	delete(f.files, "/whisper.tar.gz") // asking for it would fail
+	c := f.run(t)
+	wantContent(t, c.EngineBin, "whisper binary")
+	f.wantRequests(t, 3) // ffmpeg and the two models
+	wantNoDownloads(t, f.o.DataDir)
+}
+
 func TestInstallRemovesLeftoverArchive(t *testing.T) {
 	f := newFixture(t, "linux-x64-cpu")
 	f.run(t)

@@ -31,6 +31,15 @@ type Options struct {
 	Out        io.Writer // progress; may be nil
 }
 
+// ErrUsage matches, with errors.Is, the errors about what was asked for: a
+// missing or unknown engine, model or target.
+var ErrUsage = errors.New("usage error")
+
+type usageError string
+
+func (e usageError) Error() string        { return string(e) }
+func (e usageError) Is(target error) bool { return target == ErrUsage }
+
 // ModelError says no model, or an unknown one, was chosen.
 type ModelError struct {
 	Engine  string
@@ -51,11 +60,14 @@ func (e *ModelError) Error() string {
 	return b.String()
 }
 
+// Is makes a ModelError an ErrUsage.
+func (e *ModelError) Is(target error) bool { return target == ErrUsage }
+
 // CheckChoice returns the model that engine and model name. It needs nothing
 // about the machine, so it can run before the target is detected.
 func CheckChoice(engine, model string, models []lock.Model) (lock.Model, error) {
 	if engine != "whisper" && engine != "parakeet" {
-		return lock.Model{}, fmt.Errorf("--engine must be whisper or parakeet, not %q", engine)
+		return lock.Model{}, usageError(fmt.Sprintf("--engine must be whisper or parakeet, not %q", engine))
 	}
 	var choices []lock.Model
 	for _, m := range models {
@@ -163,7 +175,7 @@ func Run(ctx context.Context, o Options) (config.Config, error) {
 
 func checkTarget(engine, target string) error {
 	if !slices.Contains(platform.Targets, target) {
-		return fmt.Errorf("unknown target %q, the targets are %s", target, strings.Join(platform.Targets, ", "))
+		return usageError(fmt.Sprintf("unknown target %q, the targets are %s", target, strings.Join(platform.Targets, ", ")))
 	}
 	if engine == "parakeet" && !strings.HasPrefix(target, "linux-") {
 		return errors.New("parakeet runs only on Linux for now: parakeet-server publishes no macOS or " +
