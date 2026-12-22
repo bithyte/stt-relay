@@ -113,3 +113,27 @@ func TestFormats(t *testing.T) {
 		}
 	}
 }
+
+func TestRenderCueLineBreaks(t *testing.T) {
+	const text = "\n unu \n\n doi\r\n\r\ntrei\rpatru  cinci\n"
+	in := Transcript{Text: text, Segments: []Segment{{End: 1, Text: text}, {Start: 1, End: 2, Text: "\r\n\n"}}}
+	for format, want := range map[string]string{
+		"srt": "1\n00:00:00,000 --> 00:00:01,000\nunu doi trei patru  cinci\n\n",
+		"vtt": "WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nunu doi trei patru  cinci\n\n",
+	} {
+		body, _, err := Render(in, format, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(body) != want {
+			t.Errorf("%s: got %q, want %q", format, body, want)
+		}
+	}
+	body, _, err := Render(in, "text", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(body) != text+"\n" {
+		t.Errorf("text changed: %q", body)
+	}
+}

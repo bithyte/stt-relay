@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"regexp"
 	"strings"
 )
 
@@ -74,6 +75,9 @@ func rounded(t Transcript, words bool) Transcript {
 
 func roundMS(x float64) float64 { return math.Round(x*1000) / 1000 }
 
+// lineBreaks matches a run of whitespace that contains a line break.
+var lineBreaks = regexp.MustCompile(`\s*[\r\n]\s*`)
+
 // cues renders one cue per segment that has text. SRT cues are numbered from
 // 1 and use a comma before the milliseconds; VTT cues have no number, use a
 // dot and need markup characters escaped.
@@ -81,7 +85,8 @@ func cues(segs []Segment, srt bool) []byte {
 	var sb strings.Builder
 	n := 0
 	for _, s := range segs {
-		text := strings.TrimSpace(s.Text)
+		// A blank line inside a cue would split it.
+		text := strings.TrimSpace(lineBreaks.ReplaceAllString(s.Text, " "))
 		if text == "" {
 			continue
 		}

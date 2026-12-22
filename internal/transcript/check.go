@@ -2,6 +2,7 @@ package transcript
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 )
 
@@ -11,6 +12,7 @@ const (
 	loopShare    = 0.25 // this share of all segments
 	emptySeconds = 120.0
 	emptyWPM     = 5.0 // words per minute
+	quoteRunes   = 80  // of a repeated text shown in its warning
 )
 
 // Check returns warnings for a transcript that looks like a loop, or nearly
@@ -68,12 +70,21 @@ func checkLoop(segs []Segment) []string {
 	for _, r := range order {
 		switch {
 		case r.run >= loopRun:
-			warnings = append(warnings, fmt.Sprintf("suspected loop: %q %d times in a row from %s",
-				r.text, r.run, timestamp(r.runStart, false)))
+			warnings = append(warnings, fmt.Sprintf("suspected loop: %s %d times in a row from %s",
+				quote(r.text), r.run, timestamp(r.runStart, false)))
 		case r.count >= loopCount && float64(r.count) >= loopShare*float64(total):
-			warnings = append(warnings, fmt.Sprintf("suspected loop: %q in %d of %d segments from %s",
-				r.text, r.count, total, timestamp(r.first, false)))
+			warnings = append(warnings, fmt.Sprintf("suspected loop: %s in %d of %d segments from %s",
+				quote(r.text), r.count, total, timestamp(r.first, false)))
 		}
 	}
 	return warnings
+}
+
+// quote quotes s for a warning, cut short if long: warnings travel in an HTTP
+// header and a segment can be very long.
+func quote(s string) string {
+	if r := []rune(s); len(r) > quoteRunes {
+		return strconv.Quote(string(r[:quoteRunes])) + "..."
+	}
+	return strconv.Quote(s)
 }

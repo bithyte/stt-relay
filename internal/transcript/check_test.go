@@ -89,3 +89,21 @@ func TestCheckEmpty(t *testing.T) {
 	wantWarnings(t, words(120, 10))
 	wantWarnings(t, words(119, 0))
 }
+
+func TestCheckLoopBlanksNotInShare(t *testing.T) {
+	// 10 of 40 is exactly 25 %; counting the blanks would drop it below.
+	texts := append(scattered(10, 40), "", "  ", "\n")
+	wantWarnings(t, segs(texts...),
+		`suspected loop: "La revedere." in 10 of 40 segments from 00:00:02.000`)
+}
+
+func TestCheckLoopLongText(t *testing.T) {
+	// The cut falls between ș and ț, both two bytes long.
+	head := strings.Repeat("a", 79) + "ș"
+	wantWarnings(t, segs(repeat(head+"ț tail", 5)...),
+		`suspected loop: "`+head+`"... 5 times in a row from 00:00:00.000`)
+	wantWarnings(t, segs(repeat(head, 5)...),
+		`suspected loop: "`+head+`" 5 times in a row from 00:00:00.000`)
+	// Texts that only differ past the cut are still different.
+	wantWarnings(t, segs(head+"1", head+"2", head+"3", head+"4", head+"5"))
+}
