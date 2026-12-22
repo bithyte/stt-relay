@@ -5,6 +5,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/bithyte/stt-relay/internal/platform"
 )
 
 var sum = strings.Repeat("ab", 32)
@@ -33,6 +35,10 @@ func TestParseRejectsBadLines(t *testing.T) {
 		return "whisper tiny " + url + " " + sha + " " + size + " tiny.bin"
 	}
 	const url = "https://example.com/a"
+	pin := func(name, target, version string) string {
+		return name + " " + target + " " + version + " " + url + " " + sum
+	}
+	file := func(name string) string { return "whisper tiny " + url + " " + sum + " 1 " + name }
 
 	tests := []struct {
 		name  string
@@ -47,6 +53,19 @@ func TestParseRejectsBadLines(t *testing.T) {
 		{"engine non-hex sha", engines, engine(url, "g"+sum[1:])},
 		{"engine http url", engines, engine("http://example.com/a", sum)},
 		{"engine bare path", engines, engine("/tmp/a", sum)},
+		{"engine unknown name", engines, pin("whisper2", "linux-x64-cpu", "v1")},
+		{"engine name with path", engines, pin("../whisper", "linux-x64-cpu", "v1")},
+		{"engine unknown target", engines, pin("whisper", "linux-arm64-cpu", "v1")},
+		{"engine target without backend", engines, pin("parakeet", "linux-x64", "v1")},
+		{"ffmpeg target with backend", engines, pin("ffmpeg", "linux-x64-cpu", "v1")},
+		{"version with slash", engines, pin("whisper", "linux-x64-cpu", "v1/x")},
+		{"version with backslash", engines, pin("whisper", "linux-x64-cpu", `v1\x`)},
+		{"version dot", engines, pin("whisper", "linux-x64-cpu", ".")},
+		{"version dot dot", engines, pin("ffmpeg", "linux-x64", "..")},
+		{"model file with slash", models, file("../tiny.bin")},
+		{"model file with backslash", models, file(`a\tiny.bin`)},
+		{"model file with colon", models, file("c:tiny.bin")},
+		{"model file dot dot", models, file("..")},
 		{"model too few fields", models, "whisper tiny " + url + " " + sum + " 1"},
 		{"model bad sha", models, model(url, "abc", "1")},
 		{"model bad url", models, model("ftp://example.com/a", sum, "1")},
@@ -63,6 +82,17 @@ func TestParseRejectsBadLines(t *testing.T) {
 				t.Errorf("error %q does not name line 3", err)
 			}
 		})
+	}
+}
+
+func TestParseEnginesTargets(t *testing.T) {
+	var in string
+	for _, target := range platform.Targets {
+		in += "whisper " + target + " v1.9.6-rc_1 https://example.com/a " + sum + "\n"
+		in += "ffmpeg " + platform.OSArch(target) + " n8.1.3-1018-g945159fc5b https://example.com/a " + sum + "\n"
+	}
+	if _, err := ParseEngines(strings.NewReader(in)); err != nil {
+		t.Fatal(err)
 	}
 }
 

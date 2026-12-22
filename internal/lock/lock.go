@@ -5,11 +5,15 @@ import (
 	"bufio"
 	"bytes"
 	_ "embed"
+	"errors"
 	"fmt"
 	"io"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/bithyte/stt-relay/internal/platform"
 )
 
 // Artifact is a pinned engine or ffmpeg archive.
@@ -37,7 +41,10 @@ var enginesLock []byte
 //go:embed models.lock
 var modelsLock []byte
 
-var sha256Hex = regexp.MustCompile(`^[0-9a-f]{64}$`)
+var (
+	sha256Hex = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	plainName = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+)
 
 // Engines returns the archives pinned in this build.
 func Engines() []Artifact { return mustParse("engines.lock", enginesLock, ParseEngines) }
@@ -59,7 +66,7 @@ func ParseEngines(r io.Reader) ([]Artifact, error) {
 	var out []Artifact
 	err := eachLine(r, 5, func(f []string) error {
 		out = append(out, Artifact{Name: f[0], Target: f[1], Version: f[2], URL: f[3], SHA256: f[4]})
-		return checkPin(f[3], f[4])
+		return errors.Join(checkArtifact(f[0], f[1], f[2]), checkPin(f[3], f[4]))
 	})
 	if err != nil {
 		return nil, err
@@ -76,7 +83,7 @@ func ParseModels(r io.Reader) ([]Model, error) {
 			return fmt.Errorf("size %q is not a positive integer", f[4])
 		}
 		out = append(out, Model{Engine: f[0], Name: f[1], URL: f[2], SHA256: f[3], Size: size, File: f[5]})
-		return checkPin(f[2], f[3])
+		return errors.Join(checkFileName("file", f[5]), checkPin(f[2], f[3]))
 	})
 	if err != nil {
 		return nil, err
@@ -102,6 +109,33 @@ func eachLine(r io.Reader, fields int, add func([]string) error) error {
 		}
 	}
 	return s.Err()
+}
+
+// checkArtifact vets the fields that end up in directory names.
+func checkArtifact(name, target, version string) error {
+	targets := platform.Targets
+	switch name {
+	case "whisper", "parakeet":
+	case "ffmpeg":
+		targets = nil
+		for _, t := range platform.Targets {
+			targets = append(targets, platform.OSArch(t))
+		}
+	default:
+		return fmt.Errorf("name %q is not whisper, parakeet or ffmpeg", name)
+	}
+	if !slices.Contains(targets, target) {
+		return fmt.Errorf("%s target %q is not one of %s", name, target, strings.Join(targets, ", "))
+	}
+	return checkFileName("version", version)
+}
+
+// checkFileName wants s to be usable as, or in, a file name on every OS.
+func checkFileName(what, s string) error {
+	if !plainName.MatchString(s) || s == "." || s == ".." {
+		return fmt.Errorf("%s %q is not made of letters, digits, '.', '_' and '-' only", what, s)
+	}
+	return nil
 }
 
 func checkPin(url, sum string) error {

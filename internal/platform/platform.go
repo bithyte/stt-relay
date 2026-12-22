@@ -13,6 +13,9 @@ import (
 
 const appName = "stt-relay"
 
+// Targets are the builds there are.
+var Targets = []string{"linux-x64-vulkan", "linux-x64-cpu", "darwin-arm64-metal", "windows-x64-cuda12"}
+
 // Probe is what Detect looks at. Host fills it in for this machine.
 type Probe struct {
 	GOOS   string
