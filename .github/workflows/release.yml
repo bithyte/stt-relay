@@ -1,8 +1,9 @@
 name: Release
 
-# A v* tag builds everything and ends in a draft release. Started by hand it does
-# the same without the release. From main that also fills the cache for the next
-# tag: a tag can use main's cache, but not another tag's.
+# Pushing a v* tag builds everything and ends in a draft release. Started by hand,
+# on a branch or a tag, it does the same without the release. From main that also
+# fills the cache for the next tag: a tag can use main's cache, but not another
+# tag's.
 on:
   push:
     tags: ['v*']
@@ -18,13 +19,27 @@ env:
   TAG: ${{ github.ref_name }}
   GO: '1.27.5'
   ENGINE_GO: '1.24.13' # for parakeet-server, the same as in scripts/Containerfile
+  # Raise this when a step of the engine job changes what a build gives: the apt
+  # packages, vcvars64.bat, the flags. scripts/ and patches/ are in the key anyway.
+  ENGINE_CACHE: 1
 
 defaults:
   run:
     shell: bash
 
 jobs:
+  # The name ends up in URLs and versions. Better to stop here than after the builds.
+  name:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - run: |
+          case $TAG in
+          *[!A-Za-z0-9._-]*) echo "can't use $TAG in URLs and versions, only A-Z a-z 0-9 . _ -"; exit 1 ;;
+          esac
+
   test:
+    needs: name
     uses: ./.github/workflows/ci.yml
 
   engine:
@@ -50,7 +65,7 @@ jobs:
         id: cache
         with:
           path: dist/*.tar.gz
-          key: engine-${{ matrix.target }}-${{ matrix.os }}-go${{ env.ENGINE_GO }}-${{ hashFiles('scripts/**', 'patches/**') }}
+          key: engine-v${{ env.ENGINE_CACHE }}-${{ matrix.target }}-${{ matrix.os }}-go${{ env.ENGINE_GO }}-${{ hashFiles('scripts/**', 'patches/**') }}
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         if: steps.cache.outputs.cache-hit != 'true' && runner.os == 'Linux'
         with:
@@ -199,7 +214,6 @@ jobs:
           merge-multiple: true
       - name: Write engines.lock
         run: |
-          case $TAG in *[!A-Za-z0-9._-]*) echo "can't use $TAG in URLs and file names"; exit 1 ;; esac
           for build in whisper-{linux-x64-cpu,linux-x64-vulkan,darwin-arm64-metal,windows-x64-cuda12} \
             parakeet-linux-x64-{cpu,vulkan} ffmpeg-{linux-x64,darwin-arm64,windows-x64}; do
             ls "dist/$build"-*.tar.gz
@@ -245,7 +259,7 @@ jobs:
 
   draft:
     needs: assemble
-    if: github.ref_type == 'tag'
+    if: github.event_name == 'push' # which is only for tags
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
