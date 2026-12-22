@@ -95,8 +95,13 @@ func TestLoadRejects(t *testing.T) {
 			if err == nil {
 				t.Fatal("no error")
 			}
-			if msg := err.Error(); !strings.Contains(msg, path) || !strings.Contains(msg, tt.want) {
-				t.Errorf("error %q, want it to name %q and %q", msg, path, tt.want)
+			msg := err.Error()
+			if !strings.Contains(msg, path) {
+				t.Errorf("error %q does not name the file %q", msg, path)
+			}
+			// The temp path holds the subtest name, which would match tt.want.
+			if rest := strings.ReplaceAll(msg, path, ""); !strings.Contains(rest, tt.want) {
+				t.Errorf("error %q does not mention %q", rest, tt.want)
 			}
 		})
 	}
@@ -177,8 +182,9 @@ func TestPick(t *testing.T) {
 		if err == nil {
 			t.Fatalf("Pick(%q): no error", engine)
 		}
+		msg := strings.ReplaceAll(err.Error(), dir, "") // only the words around the path count
 		for _, w := range want {
-			if !strings.Contains(err.Error(), w) {
+			if !strings.Contains(msg, w) {
 				t.Errorf("Pick(%q): error %q does not mention %q", engine, err, w)
 			}
 		}
