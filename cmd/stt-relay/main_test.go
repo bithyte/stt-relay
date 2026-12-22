@@ -215,6 +215,54 @@ func TestInstallFlags(t *testing.T) {
 	}
 }
 
+// Another model doesn't move an engine to another build. The one detected may
+// have changed, or not be what the user chose.
+func TestInstallKeepsTarget(t *testing.T) {
+	e, _ := testEnv(t)
+	for _, a := range e.engines {
+		if a.Name == "whisper" {
+			a.Target = "linux-x64-vulkan"
+			e.engines = append(e.engines, a)
+		}
+	}
+	dir, _ := e.configDir()
+	path := config.Path(dir, "whisper")
+	for _, step := range []struct{ detected, flags, want string }{
+		{"linux-x64-cpu", "", "linux-x64-cpu"},
+		{"linux-x64-vulkan", "", "linux-x64-cpu"},
+		{"linux-x64-cpu", "--target linux-x64-vulkan", "linux-x64-vulkan"},
+		{"", "", "linux-x64-vulkan"}, // nothing is detected if it isn't needed
+	} {
+		e.detect = func() (string, error) {
+			if step.detected == "" {
+				return "", errors.New("must not be asked")
+			}
+			return step.detected, nil
+		}
+		args := append([]string{"install", "--engine", "whisper", "--model", "small"}, strings.Fields(step.flags)...)
+		code, stdout, stderr := runTest(context.Background(), e, args...)
+		if code != 0 {
+			t.Fatalf("%+v: exit %d\n%s", step, code, stderr)
+		}
+		c, err := config.Load(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.Target != step.want {
+			t.Errorf("%+v: installed %s", step, c.Target)
+		}
+		if told := strings.Contains(stdout, "keeping target "+step.want); told != (step.flags == "" && step.want != step.detected) {
+			t.Errorf("%+v: it says\n%s", step, stdout)
+		}
+	}
+
+	// A broken config is told about, not taken for none.
+	writeFile(t, path, []byte("{"))
+	if code, _, stderr := runTest(context.Background(), e, "install", "--engine", "whisper", "--model", "small"); code != 1 || !strings.Contains(stderr, path) {
+		t.Errorf("exit %d\n%s", code, stderr)
+	}
+}
+
 func TestInstallInterrupted(t *testing.T) {
 	e, _ := testEnv(t)
 	ctx, cancel := context.WithCancel(context.Background())

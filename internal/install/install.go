@@ -230,6 +230,13 @@ func archives(o Options, dataDir string) (engine, ffmpeg archive, err error) {
 	return engine, at(pin, "ffmpeg", osArch, "ffmpeg"), nil
 }
 
+// KeptTarget returns the target in the engine's config at path, or "" if it has
+// none or there's no config yet.
+func KeptTarget(path, engine string) (string, error) {
+	c, err := loadConfig(path, engine)
+	return c.Target, err
+}
+
 // loadConfig returns the settings to keep: those of the file at path, or the
 // defaults if there is none.
 func loadConfig(path, engine string) (config.Config, error) {

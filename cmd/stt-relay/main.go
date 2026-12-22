@@ -178,16 +178,16 @@ func runInstall(ctx context.Context, args []string, e env, stdout, stderr io.Wri
 	flags := flag.NewFlagSet("stt-relay install", flag.ContinueOnError)
 	flags.StringVar(&o.Engine, "engine", "", "whisper or parakeet (required)")
 	flags.StringVar(&o.Model, "model", "", "model to install; without it whisper lists its models")
-	flags.StringVar(&o.Target, "target", "", "build to install instead of the one detected for this machine")
+	flags.StringVar(&o.Target, "target", "", "build to install (default the one installed before, else the one detected for this machine)")
 	flags.StringVar(&o.ConfigPath, "config", "", "config file to write (default ENGINE.json in the config dir)")
 	flags.StringVar(&enginesLock, "engines-lock", "", "`file` of engine pins to use instead of the built-in ones")
 	if code, done := parseFlags(flags, args, stderr); done {
 		return code
 	}
+	o.Out = stdout
 	if err := prepareInstall(&o, enginesLock, e); err != nil {
 		return fail(stderr, err)
 	}
-	o.Out = stdout
 	if _, err := install.Run(ctx, o); err != nil {
 		return fail(stderr, err)
 	}
@@ -200,11 +200,6 @@ func prepareInstall(o *install.Options, enginesLock string, e env) (err error) {
 	// A wrong choice of model is told even where the machine can't be detected.
 	if _, err := install.CheckChoice(o.Engine, o.Model, o.Models); err != nil {
 		return err
-	}
-	if o.Target == "" {
-		if o.Target, err = e.detect(); err != nil {
-			return err
-		}
 	}
 	if enginesLock != "" {
 		if o.Engines, err = readEnginesLock(enginesLock); err != nil {
@@ -221,7 +216,20 @@ func prepareInstall(o *install.Options, enginesLock string, e env) (err error) {
 		}
 		o.ConfigPath = config.Path(dir, o.Engine)
 	}
-	return nil
+	if o.Target != "" {
+		return nil
+	}
+	// Not detected again, or another model could move the engine from the build
+	// the user chose, or from the GPU to the CPU.
+	if o.Target, err = install.KeptTarget(o.ConfigPath, o.Engine); err != nil {
+		return err
+	}
+	if o.Target != "" {
+		fmt.Fprintf(o.Out, "keeping target %s, --target changes it\n", o.Target)
+		return nil
+	}
+	o.Target, err = e.detect()
+	return err
 }
 
 func readEnginesLock(path string) ([]lock.Artifact, error) {
