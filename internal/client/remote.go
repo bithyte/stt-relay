@@ -19,6 +19,11 @@ import (
 
 const errorBytes = 64 << 10 // read of an error reply
 
+// maxReply is the most that is read of a transcript, in bytes after
+// decompression. The words of a day of speech fit in well under that. Tests
+// lower it.
+var maxReply int64 = 256 << 20
+
 // Remote transcribes with a server that has OpenAI's API, such as stt-relay
 // serve.
 type Remote struct {
@@ -123,9 +128,12 @@ func (r Remote) transcribe(ctx context.Context, base string, in engine.Input) (t
 		msg := engine.ErrorMessage([]byte(r.hide(string(body))))
 		return transcript.Transcript{}, fmt.Errorf("the server answered %d: %s", resp.StatusCode, msg)
 	}
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxReply+1))
 	if err != nil {
 		return transcript.Transcript{}, fmt.Errorf("the reply broke off: %w", err)
+	}
+	if int64(len(body)) > maxReply {
+		return transcript.Transcript{}, fmt.Errorf("the server's reply is over %d MiB", maxReply>>20)
 	}
 	t, err := transcript.Parse(body)
 	if err != nil {

@@ -1,6 +1,7 @@
 package client
 
 import (
+	"compress/gzip"
 	"context"
 	"errors"
 	"io"
@@ -182,6 +183,35 @@ func TestRemoteErrors(t *testing.T) {
 				t.Errorf("a token, a control character or too much:\n%q", log)
 			}
 		})
+	}
+}
+
+// The size that counts is the one in memory, after decompression.
+func TestRemoteHugeReply(t *testing.T) {
+	old := maxReply
+	maxReply = 1 << 20
+	defer func() { maxReply = old }()
+	path := filepath.Join(t.TempDir(), "a.mp3")
+	if err := os.WriteFile(path, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	const reply = `{"duration":1,"text":"hi","segments":[{"text":"hi","start":0,"end":1}]}`
+	for extra, ok := range map[int]bool{0: true, 1: false} {
+		body := reply + strings.Repeat(" ", int(maxReply)-len(reply)+extra)
+		srv := serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			io.Copy(io.Discard, r.Body)
+			w.Header().Set("Content-Encoding", "gzip")
+			gz := gzip.NewWriter(w)
+			io.WriteString(gz, body)
+			gz.Close()
+		}))
+		_, err := Remote{URL: srv.URL}.Transcribe(t.Context(), engine.Input{Path: path})
+		if ok && err != nil {
+			t.Errorf("exactly the limit: %v", err)
+		}
+		if !ok && (err == nil || !strings.Contains(err.Error(), "the server's reply is over 1 MiB")) {
+			t.Errorf("a byte over the limit: %v", err)
+		}
 	}
 }
 
