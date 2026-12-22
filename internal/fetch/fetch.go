@@ -250,7 +250,11 @@ func (m *meter) Write(p []byte) (int, error) {
 	// A failed progress line is no reason to fail the download.
 	if m.size > 0 {
 		percent := m.done * 100 / m.size
-		fmt.Fprintf(m.w, "%s: %d%% (%d of %d MiB)\n", m.name, percent, m.done/mib, m.size/mib)
+		unit, unitName := int64(mib), "MiB"
+		if m.size < mib {
+			unit, unitName = 1<<10, "KiB"
+		}
+		fmt.Fprintf(m.w, "%s: %d%% (%d of %d %s)\n", m.name, percent, m.done/unit, m.size/unit, unitName)
 		m.next = min(m.size, ((percent/10+1)*10*m.size+99)/100)
 		if m.done >= m.size {
 			m.next = m.done + 1

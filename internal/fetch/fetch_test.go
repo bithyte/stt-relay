@@ -111,6 +111,23 @@ func TestFileDownloads(t *testing.T) {
 	}
 }
 
+func TestMeterUnits(t *testing.T) {
+	for _, tt := range []struct {
+		size int64
+		want string
+	}{
+		{885098, "f: 100% (864 of 864 KiB)\n"}, // the VAD model
+		{574041195, "f: 100% (547 of 547 MiB)\n"},
+	} {
+		var out bytes.Buffer
+		m := meter{w: &out, name: "f", size: tt.size, done: tt.size - 1}
+		m.Write([]byte("x"))
+		if out.String() != tt.want {
+			t.Errorf("a file of %d bytes gives %q, want %q", tt.size, out.String(), tt.want)
+		}
+	}
+}
+
 func TestFileKeepsMatching(t *testing.T) {
 	u, requests := serve(t, payload)
 	dest := filepath.Join(t.TempDir(), "m.bin")
