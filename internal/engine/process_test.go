@@ -267,7 +267,7 @@ func TestStartLeftoverChild(t *testing.T) {
 
 func TestStartNoBinary(t *testing.T) {
 	c, tmp := enginetest.Config(t, "healthy")
-	c.EngineBin = filepath.Join(tmp, "gone")
+	c.EngineBin = filepath.Join(tmp, "gone.exe") // without .exe Windows says something else
 	if _, err := Start(t.Context(), c, io.Discard); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("got %v, want a not-exist error", err)
 	}
