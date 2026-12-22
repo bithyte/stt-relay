@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/bithyte/stt-relay/internal/config"
+	"github.com/bithyte/stt-relay/internal/doctor"
 	"github.com/bithyte/stt-relay/internal/install"
 	"github.com/bithyte/stt-relay/internal/lock"
 	"github.com/bithyte/stt-relay/internal/platform"
@@ -33,6 +34,7 @@ const usage = `usage: stt-relay COMMAND [flags]
 
 commands:
   install     download an engine, ffmpeg and a model
+  doctor      check that what's installed is intact and works
   serve       answer transcription requests over HTTP
   transcribe  write timestamped transcripts of files, here or through a server
 
@@ -70,6 +72,8 @@ func run(ctx context.Context, args []string, e env, stdout, stderr io.Writer) in
 	switch {
 	case command == "install":
 		return runInstall(ctx, args, e, stdout, stderr)
+	case command == "doctor":
+		return runDoctor(ctx, args, e, stdout, stderr)
 	case command == "serve":
 		return runServe(ctx, args, e, stderr)
 	case command == "transcribe":
@@ -236,6 +240,24 @@ func loadConfig(e env, engine, path string) (config.Config, error) {
 		err = config.UsageError{Msg: fmt.Sprintf("%s is for %s, not %s", path, c.Engine, engine)}
 	}
 	return c, err
+}
+
+func runDoctor(ctx context.Context, args []string, e env, stdout, stderr io.Writer) int {
+	var engine, path string
+	flags := flag.NewFlagSet("stt-relay doctor", flag.ContinueOnError)
+	flags.StringVar(&engine, "engine", "", "whisper or parakeet, needed if both are installed")
+	flags.StringVar(&path, "config", "", "config `file` to use (default ENGINE.json in the config dir)")
+	if code, done := parseFlags(flags, args, stderr); done {
+		return code
+	}
+	c, err := loadConfig(e, engine, path)
+	if err != nil {
+		return fail(stderr, err)
+	}
+	if err := doctor.Run(ctx, c, e.models, stdout); err != nil {
+		return fail(stderr, err)
+	}
+	return 0
 }
 
 func runServe(ctx context.Context, args []string, e env, stderr io.Writer) int {

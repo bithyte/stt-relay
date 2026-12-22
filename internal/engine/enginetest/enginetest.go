@@ -74,7 +74,15 @@ func fakeEngine(mode string, args []string) int {
 	}
 	addr := net.JoinHostPort(flags["--host"], flags["--port"])
 
+	gpuLog := WhisperLog
 	switch mode {
+	case "cpu": // found no GPU
+		gpuLog = "whisper_backend_init_gpu: no GPU found\n"
+	case "probe": // like whisper-server --convert, which wants ffmpeg at once
+		if err := exec.Command("ffmpeg", "-version").Run(); err != nil {
+			fmt.Fprintln(os.Stderr, "error: ffmpeg is not found:", err)
+			return 0
+		}
 	case "badflag": // like whisper-server: the usage is long, and it exits 0
 		fmt.Fprintln(os.Stderr, "loading\nerror: unknown argument: --nope")
 		for i := range 25 {
@@ -135,7 +143,7 @@ func fakeEngine(mode string, args []string) int {
 	}
 	// The address goes first, for tests that need it before Start returns.
 	// The last line has no end yet when /health starts to answer.
-	fmt.Fprintf(os.Stderr, "%s\n%sunfinished", addr, WhisperLog)
+	fmt.Fprintf(os.Stderr, "%s\n%sunfinished", addr, gpuLog)
 	fmt.Fprintln(os.Stderr, http.Serve(ln, mux))
 	return 1
 }

@@ -155,6 +155,10 @@ func TestExitCodes(t *testing.T) {
 		{name: "transcribe, config with server", args: "transcribe --server http://h --config c.json x.mp3", code: 2, want: "--config"},
 		{name: "transcribe, empty server", args: "transcribe --server= x.mp3", code: 2, want: "-server"},
 		{name: "transcribe, bad server", args: "transcribe --server h:1 x.mp3", code: 2, want: "http://"},
+		{name: "doctor help", args: "doctor -h", code: 0, want: "-engine"},
+		{name: "doctor, stray argument", args: "doctor x", code: 2, want: `"x"`},
+		{name: "doctor, nothing installed", args: "doctor", code: 1, want: "run `stt-relay install --engine NAME`"},
+		{name: "doctor, unknown engine", args: "doctor --engine x", code: 2, want: "whisper, parakeet"},
 		{name: "no config dir", args: "install --engine whisper --model small",
 			change: func(e *env) { e.configDir = func() (string, error) { return "", errors.New("no home") } }, code: 1, want: "no home"},
 	}
@@ -469,5 +473,26 @@ func TestServePortTaken(t *testing.T) {
 	code, _, stderr = runTest(context.Background(), env{}, "serve", "--config", path, "--engine", "parakeet")
 	if code != 2 || !strings.Contains(stderr, "is for whisper") {
 		t.Errorf("exit %d\n%s", code, stderr)
+	}
+}
+
+func TestDoctor(t *testing.T) {
+	// Nothing of this config is installed but the engine binary, so the checks
+	// fail and nothing is run.
+	c, _ := enginetest.Config(t, "healthy")
+	e := installed(t, c)
+	code, stdout, stderr := runTest(t.Context(), e, "doctor")
+	if code != 1 || !strings.Contains(stdout, "FAIL engine files:") || !strings.Contains(stdout, "FAIL self-test: not run") ||
+		!strings.Contains(stderr, "checks failed") {
+		t.Errorf("exit %d\n%s%s", code, stdout, stderr)
+	}
+
+	path := filepath.Join(t.TempDir(), "my.json")
+	if err := config.Save(path, c); err != nil {
+		t.Fatal(err)
+	}
+	code, stdout, stderr = runTest(t.Context(), env{}, "doctor", "--config", path, "--engine", "whisper")
+	if code != 1 || !strings.Contains(stdout, "FAIL engine files:") {
+		t.Errorf("exit %d\n%s%s", code, stdout, stderr)
 	}
 }
