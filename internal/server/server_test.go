@@ -43,6 +43,7 @@ func TestFormats(t *testing.T) {
 		{"verbose_json", []part{format("verbose_json")}, render("verbose_json", false), jsonType},
 		{"segments only", []part{format("verbose_json"), granularity("segment")}, render("verbose_json", false), jsonType},
 		{"words", []part{format("verbose_json"), granularity("segment"), granularity("word")}, render("verbose_json", true), jsonType},
+		{"words, with spaces", []part{format(" verbose_json "), granularity(" word\r\n")}, render("verbose_json", true), jsonType},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

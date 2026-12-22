@@ -242,7 +242,7 @@ func (s *Server) transcribe(w http.ResponseWriter, r *http.Request) *reply {
 	}
 	words := false
 	for _, g := range up.fields["timestamp_granularities[]"] {
-		words = words || g == "word"
+		words = words || strings.TrimSpace(g) == "word"
 	}
 
 	s.emit("waiting")

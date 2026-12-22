@@ -52,7 +52,8 @@ func parakeetArgs(c config.Config, tmpDir string) []string {
 		"--model", c.Model,
 		"--threads", strconv.Itoa(c.Threads),
 		"--tmp-dir", tmpDir,
-		"--max-upload-mb", strconv.Itoa(c.MaxUploadMB),
+		// The form around a file just under our limit makes it a bit bigger.
+		"--max-upload-mb", strconv.Itoa(c.MaxUploadMB + 1),
 	}
 	if c.GPU {
 		return append(args, "--gpu-device", strconv.Itoa(c.GPUDevice))

@@ -119,6 +119,26 @@ func TestSupervisorRestarts(t *testing.T) {
 	wantEmpty(t, tmp)
 }
 
+// Requests that find the engine dead share the one that replaces it.
+func TestSupervisorRestartsOnce(t *testing.T) {
+	c, _ := enginetest.Config(t, "crash")
+	s, logs := supervise(t, c)
+	in := input(t)
+	if r := recv(t, transcribe(s, t.Context(), in)); r.err == nil {
+		t.Fatal("no error from the request that crashed the engine")
+	}
+	enginetest.SetMode(t, "healthy")
+	first, second := transcribe(s, t.Context(), in), transcribe(s, t.Context(), in)
+	for _, ch := range []<-chan result{first, second} {
+		if r := recv(t, ch); r.err != nil || r.t.Text != "language ro" {
+			t.Errorf("%q, error %v", r.t.Text, r.err)
+		}
+	}
+	if n := strings.Count(logs.String(), ready); n != 2 {
+		t.Errorf("%d engines, want 2", n)
+	}
+}
+
 // Only failures in a row count.
 func TestSupervisorTriesAgain(t *testing.T) {
 	c, _ := enginetest.Config(t, "healthy")

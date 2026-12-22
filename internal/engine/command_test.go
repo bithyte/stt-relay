@@ -20,7 +20,7 @@ func TestCommand(t *testing.T) {
 	parakeet.Threads = 6
 
 	const whisperBase = "--host 127.0.0.1 --port 4321 -m /m/large.bin -t 6 --convert --tmp-dir /tmp/x -bs 5 -mc 0 -ml 100000 -nlp"
-	const parakeetBase = "--host 127.0.0.1 --port 4321 --model /m/tdt.bin --threads 6 --tmp-dir /tmp/x --max-upload-mb 4096"
+	const parakeetBase = "--host 127.0.0.1 --port 4321 --model /m/tdt.bin --threads 6 --tmp-dir /tmp/x --max-upload-mb 4097"
 	tests := []struct {
 		name   string
 		base   config.Config
@@ -44,7 +44,7 @@ func TestCommand(t *testing.T) {
 		{"parakeet", parakeet, func(c *config.Config) {}, parakeetBase + " --gpu-device 0"},
 		{"parakeet without GPU", parakeet, func(c *config.Config) { c.GPU = false }, parakeetBase + " --no-gpu"},
 		{"parakeet, own values", parakeet, func(c *config.Config) { c.GPUDevice = 1; c.MaxUploadMB = 50; c.Language = "ro" },
-			strings.Replace(parakeetBase, "4096", "50", 1) + " --gpu-device 1"},
+			strings.Replace(parakeetBase, "4097", "51", 1) + " --gpu-device 1"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
