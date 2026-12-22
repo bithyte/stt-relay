@@ -105,9 +105,10 @@ func pathKey(path string, fold bool) string {
 	return path
 }
 
-// done reports whether an output is there already.
+// done reports whether an output is there already. A link counts, even one that
+// leads nowhere: writing would replace it.
 func done(path string) bool {
-	fi, err := os.Stat(path)
+	fi, err := os.Lstat(path)
 	return err == nil && !fi.IsDir()
 }
 

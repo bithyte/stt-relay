@@ -671,3 +671,26 @@ func TestOddNames(t *testing.T) {
 		}
 	}
 }
+
+// A link that leads nowhere is someone's all the same.
+func TestKeepsDanglingLink(t *testing.T) {
+	dir := t.TempDir()
+	file := touch(t, dir, "a.mp3")[0]
+	srt, target := filepath.Join(dir, "a.srt"), filepath.Join(dir, "gone")
+	if err := os.Symlink(target, srt); err != nil {
+		t.Skipf("can't make a symlink: %v", err)
+	}
+	b, _ := batch(&fake{})
+	b.Formats = []string{"srt", "txt"}
+	wantRun(t, b, 0, file)
+	if got, err := os.Readlink(srt); err != nil || got != target {
+		t.Errorf("a.srt leads to %q, error %v", got, err)
+	}
+
+	b.Force = true
+	wantRun(t, b, 0, file)
+	if got := read(t, srt); got != sampleSRT {
+		t.Errorf("a.srt is %q", got)
+	}
+	wantFiles(t, dir, "a.mp3", "a.srt", "a.txt")
+}
