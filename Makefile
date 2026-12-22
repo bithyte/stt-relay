@@ -10,12 +10,14 @@ build:
 test:
 	CGO_ENABLED=0 go vet ./... && CGO_ENABLED=0 go test ./...
 
-# Needs an install in dist/xdg, made with XDG_DATA_HOME and XDG_CONFIG_HOME set
-# as below: stt-relay install --engine $(ENGINE) --engines-lock dist/engines.lock
+# Needs an install in dist/xdg, made with HOME, XDG_DATA_HOME and XDG_CONFIG_HOME
+# set as below: stt-relay install --engine $(ENGINE) --engines-lock dist/engines.lock
+# On macOS only HOME counts. GOCACHE and GOPATH are set because they follow HOME.
 integration: build
 	@case "$(ENGINE)" in whisper|parakeet) ;; *) echo "set ENGINE to whisper or parakeet"; exit 1;; esac
 	. scripts/versions.env && scripts/download.sh "$$JFK_URL" "$$JFK_SHA256" dist/cache/jfk.wav
-	XDG_DATA_HOME="$(CURDIR)/dist/xdg/data" XDG_CONFIG_HOME="$(CURDIR)/dist/xdg/config" \
+	GOCACHE="$$(go env GOCACHE)" GOPATH="$$(go env GOPATH)" HOME="$(CURDIR)/dist/xdg/home" \
+		XDG_DATA_HOME="$(CURDIR)/dist/xdg/data" XDG_CONFIG_HOME="$(CURDIR)/dist/xdg/config" \
 		STT_RELAY_BIN="$(CURDIR)/bin/stt-relay" ENGINE=$(ENGINE) \
 		STT_RELAY_JFK="$(CURDIR)/dist/cache/jfk.wav" STT_RELAY_RO="$(RO_CLIP)" \
 		go test -count=1 -timeout 30m -v ./integration

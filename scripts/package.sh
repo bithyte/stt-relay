@@ -2,8 +2,8 @@
 # package.sh ARCHIVE LIBDIR FILE...
 # Writes a flat .tar.gz of the files and of the shared libraries that they
 # need and LIBDIR has. Each library is a regular file with the name it is
-# looked up by. LIBDIR is "" if there are none. The same input gives the same
-# archive.
+# looked up by. LIBDIR is "" if there are none, or if they are among the files,
+# as they have to be on Windows. The same input gives the same archive.
 set -euo pipefail
 
 [ $# -ge 3 ] || { echo "usage: $0 ARCHIVE LIBDIR FILE..." >&2; exit 2; }
@@ -14,6 +14,7 @@ shift 2
 needed() {
 	case $(uname -s) in
 	Linux) readelf -d "$1" | sed -n 's/.*(NEEDED).*\[\(.*\)\]$/\1/p' ;;
+	Darwin) otool -L "$1" | sed -n 's|^[[:space:]]*@rpath/\([^ ]*\) (.*|\1|p' ;;
 	*) echo "don't know how to list the libraries of $1 on $(uname -s)" >&2; return 1 ;;
 	esac
 }

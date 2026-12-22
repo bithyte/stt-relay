@@ -2,7 +2,9 @@
 # build-engine.sh TARGET OUTDIR
 # Builds whisper-server, and parakeet-server on Linux, from the pinned sources
 # and writes OUTDIR/ENGINE-TARGET-VERSION.tar.gz. It needs git, cmake, a C++
-# compiler, for Vulkan glslc and the Vulkan headers, and for parakeet Go.
+# compiler, for Vulkan glslc and the Vulkan headers, and for parakeet Go. On
+# Windows it runs in Git Bash, started from a prompt where vcvars64.bat ran, and
+# needs Ninja and what install-cuda.ps1 installs.
 # JOBS sets how many compilers run at once.
 set -euo pipefail
 
@@ -13,11 +15,24 @@ mkdir -p "$2"
 outdir=$(cd "$2" && pwd)
 # shellcheck source=versions.env
 . "$scripts/versions.env"
-jobs=${JOBS:-$(getconf _NPROCESSORS_ONLN)}
+jobs=${JOBS:-${NUMBER_OF_PROCESSORS:-$(getconf _NPROCESSORS_ONLN)}} # Windows sets the second
 
+# shellcheck disable=SC2016
+rpath='$ORIGIN'
 case $target in
 linux-x64-cpu) flags=() ;;
 linux-x64-vulkan) flags=(-DGGML_VULKAN=ON) ;;
+darwin-arm64-metal)
+	flags=(-DGGML_METAL=ON -DGGML_METAL_EMBED_LIBRARY=ON -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0)
+	rpath=@loader_path
+	;;
+windows-x64-cuda12)
+	flags=(-G Ninja -DGGML_CUDA=ON -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl)
+	cl=$(command -v cl) || { echo "no cl on PATH, run vcvars64.bat first" >&2; exit 1; }
+	PATH=$(dirname "$cl"):$PATH # Git Bash has a link of its own
+	cuda=$(cygpath -u "${CUDA_PATH:?}")
+	crt=$(cygpath -u "${VCToolsRedistDir:?}")/x64/Microsoft.VC143.CRT
+	;;
 *) echo "can't build for $target" >&2; exit 2 ;;
 esac
 
@@ -44,28 +59,39 @@ git -C "$whisper" apply "$scripts/../patches/whisper-server-vad-word-times.patch
 
 # With this set, ggml would leave out AVX and all after it.
 unset SOURCE_DATE_EPOCH
+# Without GGML_CCACHE=OFF it would use any ccache that is on PATH.
 # ${flags[@]+...} because bash 3.2 takes an empty array for unset.
-# shellcheck disable=SC2016
 cmake -S "$whisper" -B "$whisper/build" \
 	-DCMAKE_BUILD_TYPE=Release \
 	-DBUILD_SHARED_LIBS=ON \
 	-DGGML_NATIVE=OFF \
 	-DGGML_OPENMP=OFF \
+	-DGGML_CCACHE=OFF \
 	-DWHISPER_BUILD_TESTS=OFF \
 	-DCMAKE_BUILD_WITH_INSTALL_RPATH=ON \
-	-DCMAKE_INSTALL_RPATH='$ORIGIN' \
+	-DCMAKE_INSTALL_RPATH="$rpath" \
 	${flags[@]+"${flags[@]}"}
-cmake --build "$whisper/build" --config Release -j "$jobs" --target whisper-server parakeet
+cmake --build "$whisper/build" --config Release -j "$jobs" --target whisper-server
 
+libs=$whisper/build/bin
+archive=$outdir/whisper-$target-$WHISPER_VERSION.tar.gz
+cp "$whisper/LICENSE" "$work/LICENSE.whisper.cpp"
+case $target in
+windows-*)
+	cp "$cuda/LICENSE" "$work/LICENSE.cuda"
+	"$scripts/package.sh" "$archive" "" "$libs/whisper-server.exe" "$libs"/*.dll \
+		"$cuda/bin/cudart64_12.dll" "$cuda/bin/cublas64_12.dll" "$cuda/bin/cublasLt64_12.dll" \
+		"$crt"/*.dll "$work/LICENSE.whisper.cpp" "$work/LICENSE.cuda"
+	;;
+*) "$scripts/package.sh" "$archive" "$libs" "$libs/whisper-server" "$work/LICENSE.whisper.cpp" ;;
+esac
+
+case $target in linux-*) ;; *) exit 0 ;; esac # parakeet-server is Linux only
+cmake --build "$whisper/build" --config Release -j "$jobs" --target parakeet
 checkout "$PARAKEET_REPO" "$PARAKEET_COMMIT" "$parakeet"
 # shellcheck disable=SC2016
 make -C "$parakeet" build WHISPER_CPP_DIR="$whisper" RPATH='$$ORIGIN'
-
-libs=$whisper/build/bin
-# Both archives carry whisper.cpp's libraries, and so its license.
-cp "$whisper/LICENSE" "$work/LICENSE.whisper.cpp"
+# It uses whisper.cpp's libraries, so it carries both licenses.
 cp "$parakeet/LICENSE" "$work/LICENSE.parakeet-server"
-"$scripts/package.sh" "$outdir/whisper-$target-$WHISPER_VERSION.tar.gz" "$libs" \
-	"$libs/whisper-server" "$work/LICENSE.whisper.cpp"
 "$scripts/package.sh" "$outdir/parakeet-$target-$PARAKEET_VERSION.tar.gz" "$libs" \
 	"$parakeet/bin/parakeet-server" "$work/LICENSE.parakeet-server" "$work/LICENSE.whisper.cpp"

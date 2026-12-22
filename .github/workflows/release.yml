@@ -1,0 +1,278 @@
+name: Release
+
+# A v* tag builds everything and ends in a draft release. Started by hand it does
+# the same without the release. From main that also fills the cache for the next
+# tag: a tag can use main's cache, but not another tag's.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+
+env:
+  TAG: ${{ github.ref_name }}
+  GO: '1.27.5'
+  ENGINE_GO: '1.24.13' # for parakeet-server, the same as in scripts/Containerfile
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  test:
+    uses: ./.github/workflows/ci.yml
+
+  engine:
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: linux-x64-cpu, os: ubuntu-24.04 }
+          - { target: linux-x64-vulkan, os: ubuntu-24.04 }
+          - { target: darwin-arm64-metal, os: macos-15 }
+          - { target: windows-x64-cuda12, os: windows-2022 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 350 # CUDA compiles about 200 files for 8 GPU generations
+    env:
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Only an exact match is used, and only a whole build is saved.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cache
+        with:
+          path: dist/*.tar.gz
+          key: engine-${{ matrix.target }}-${{ matrix.os }}-go${{ env.ENGINE_GO }}-${{ hashFiles('scripts/**', 'patches/**') }}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.cache.outputs.cache-hit != 'true' && runner.os == 'Linux'
+        with:
+          go-version: ${{ env.ENGINE_GO }}
+          cache: false
+      - name: Install the Vulkan headers and glslc
+        if: steps.cache.outputs.cache-hit != 'true' && matrix.target == 'linux-x64-vulkan'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends glslc libvulkan-dev spirv-headers
+      - name: Install CUDA
+        if: steps.cache.outputs.cache-hit != 'true' && runner.os == 'Windows'
+        shell: pwsh
+        run: scripts/install-cuda.ps1
+      - name: Build
+        if: steps.cache.outputs.cache-hit != 'true' && runner.os != 'Windows'
+        run: scripts/build-engine.sh "$TARGET" dist
+      - name: Build on Windows
+        if: steps.cache.outputs.cache-hit != 'true' && runner.os == 'Windows'
+        shell: cmd
+        run: |
+          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          "C:\Program Files\Git\bin\bash.exe" scripts/build-engine.sh %TARGET% dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: engine-${{ matrix.target }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+
+  ffmpeg:
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { osarch: linux-x64, os: ubuntu-24.04 }
+          - { osarch: windows-x64, os: ubuntu-24.04 }
+          - { osarch: darwin-arm64, os: macos-15 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      OSARCH: ${{ matrix.osarch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cache
+        with:
+          path: dist/*.tar.gz
+          key: ffmpeg-${{ matrix.osarch }}-${{ matrix.os }}-${{ hashFiles('scripts/**', 'patches/**') }}
+      - name: Package or build ffmpeg
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          case $OSARCH in
+          darwin-arm64) scripts/build-ffmpeg-macos.sh dist ;;
+          *) scripts/fetch-ffmpeg.sh "$OSARCH" dist ;;
+          esac
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ffmpeg-${{ matrix.osarch }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+
+  # On fresh machines, so that nothing is found that only the build had.
+  smoke:
+    needs: [engine, ffmpeg]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: linux-x64-cpu, osarch: linux-x64, os: ubuntu-24.04 }
+          - { target: linux-x64-vulkan, osarch: linux-x64, os: ubuntu-24.04 }
+          - { target: darwin-arm64-metal, osarch: darwin-arm64, os: macos-15 }
+          - { target: windows-x64-cuda12, osarch: windows-x64, os: windows-2022 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO }}
+          cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: engine-${{ matrix.target }}
+          path: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ffmpeg-${{ matrix.osarch }}
+          path: dist
+      - name: Unpack
+        run: |
+          for archive in dist/*.tar.gz; do
+            name=${archive##*/}
+            go run scripts/unpack.go "$archive" "dist/unpacked/${name%%-*}"
+          done
+      - name: Install the Vulkan loader
+        if: matrix.target == 'linux-x64-vulkan'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libvulkan1
+      - name: Check the libraries and signatures
+        if: runner.os == 'macOS'
+        run: |
+          scripts/check-libs.sh dist/unpacked/whisper
+          scripts/check-libs.sh dist/unpacked/ffmpeg
+      - name: Transcribe on the CPU
+        if: runner.os != 'Windows'
+        run: scripts/smoke-engine.sh dist/unpacked/whisper dist/unpacked/ffmpeg
+      - name: Start parakeet-server
+        if: runner.os == 'Linux'
+        run: dist/unpacked/parakeet/parakeet-server --version
+      - name: Start ffmpeg
+        if: runner.os == 'Windows'
+        run: dist/unpacked/ffmpeg/ffmpeg.exe -version
+      - name: Check the libraries, as whisper-server can't start without nvcuda.dll
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: |
+          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          "C:\Program Files\Git\bin\bash.exe" scripts/check-libs.sh dist/unpacked/whisper
+
+  assemble:
+    needs: smoke
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO }}
+          cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: '{engine,ffmpeg}-*'
+          path: dist
+          merge-multiple: true
+      - name: Write engines.lock
+        run: |
+          case $TAG in *[!A-Za-z0-9._-]*) echo "can't use $TAG in URLs and file names"; exit 1 ;; esac
+          for build in whisper-{linux-x64-cpu,linux-x64-vulkan,darwin-arm64-metal,windows-x64-cuda12} \
+            parakeet-linux-x64-{cpu,vulkan} ffmpeg-{linux-x64,darwin-arm64,windows-x64}; do
+            ls "dist/$build"-*.tar.gz
+          done
+          scripts/make-lock.sh "https://github.com/bithyte/stt-relay/releases/download/$TAG" dist >dist/engines.lock
+          cat dist/engines.lock
+          cp dist/engines.lock internal/lock/engines.lock
+      - name: Build stt-relay
+        run: |
+          make test
+          mkdir release
+          build() {
+            CGO_ENABLED=0 GOOS=$1 GOARCH=$2 go build -trimpath -ldflags "-X main.version=$TAG" \
+              -o "release/$3" ./cmd/stt-relay
+          }
+          build linux amd64 stt-relay-linux-x64
+          build darwin arm64 stt-relay-darwin-arm64
+          build windows amd64 stt-relay-windows-x64.exe
+      - name: Check that the binaries have the version and engines.lock in them
+        run: |
+          [ "$(release/stt-relay-linux-x64 --version)" = "stt-relay $TAG" ]
+          for binary in release/stt-relay-*; do
+            while IFS= read -r line; do
+              grep -qaF -- "$line" "$binary" || { echo "$binary lacks: $line"; exit 1; }
+            done <dist/engines.lock
+          done
+      - name: Collect the assets
+        run: |
+          cp dist/*.tar.gz internal/lock/engines.lock internal/lock/models.lock release/
+          cd release
+          sha256sum -- * >../SHA256SUMS
+          mv ../SHA256SUMS .
+          ls -l
+          big=$(find . -type f -size +2147483647c)
+          [ -z "$big" ] || { echo "2 GiB or larger, which GitHub refuses: $big"; exit 1; }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: release/
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+
+  draft:
+    needs: assemble
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: release
+      - name: Create the draft, or fill the one there is
+        run: |
+          cd release
+          sha256sum -c SHA256SUMS
+          # The list has drafts too. Asking for one tag can't tell a missing release from an error.
+          draft=$(gh api --paginate "repos/$GH_REPO/releases" --jq '.[] | select(.tag_name == env.TAG) | .draft')
+          case $draft in
+          "") gh release create "$TAG" --draft --verify-tag --title "$TAG" --notes "" -- * ;;
+          true)
+            gh release upload "$TAG" --clobber -- *
+            # Files of an earlier run that this one doesn't have.
+            gh release view "$TAG" --json assets --jq '.assets[].name' | while IFS= read -r name; do
+              [ -e "$name" ] || gh release delete-asset "$TAG" "$name" --yes
+            done
+            ;;
+          *) echo "$TAG is published already, or has more than one draft: $draft"; exit 1 ;;
+          esac
+          diff <(LC_ALL=C ls) <(gh release view "$TAG" --json assets --jq '.assets[].name' | LC_ALL=C sort)
