@@ -20,8 +20,9 @@ import (
 const manifestName = "MANIFEST.sha256"
 
 // Unpack extracts a .tar.gz of regular files and directories into destDir,
-// which must not exist. It works in destDir+".tmp" and renames that once the
-// manifest is written, so destDir is either complete or absent.
+// which must not exist. It works in a scratch dir of its own, destDir+".tmp*",
+// and renames that once it matches its manifest, so destDir is either complete
+// or absent.
 func Unpack(archive, destDir string) (err error) {
 	destDir = filepath.Clean(destDir)
 	switch _, err := os.Lstat(destDir); {
@@ -30,11 +31,12 @@ func Unpack(archive, destDir string) (err error) {
 	case !errors.Is(err, fs.ErrNotExist):
 		return err
 	}
-	tmp := destDir + ".tmp"
-	if err := os.RemoveAll(tmp); err != nil {
+	if err := os.MkdirAll(filepath.Dir(destDir), 0o755); err != nil {
 		return err
 	}
-	if err := os.MkdirAll(tmp, 0o755); err != nil {
+	removeStale(destDir + ".tmp")
+	tmp, err := os.MkdirTemp(filepath.Dir(destDir), filepath.Base(destDir)+".tmp*")
+	if err != nil {
 		return err
 	}
 	defer func() {
@@ -47,7 +49,21 @@ func Unpack(archive, destDir string) (err error) {
 	if err != nil {
 		return fmt.Errorf("unpack %s: %w", archive, err)
 	}
-	if _, err := writeFile(filepath.Join(tmp, manifestName), os.O_EXCL, 0o644, strings.NewReader(manifest)); err != nil {
+	return publish(tmp, manifest, destDir)
+}
+
+// publish writes the manifest into tmp and renames tmp to destDir, unless a
+// listed file is missing or different: another run may have been removing tmp
+// while it was filled.
+func publish(tmp, manifest, destDir string) error {
+	if _, err := writeFile(filepath.Join(tmp, manifestName), 0o644, strings.NewReader(manifest)); err != nil {
+		return err
+	}
+	if err := Verify(tmp); err != nil {
+		return err
+	}
+	// MkdirTemp makes the directory private.
+	if err := os.Chmod(tmp, 0o755); err != nil {
 		return err
 	}
 	return os.Rename(tmp, destDir)
@@ -96,7 +112,7 @@ func extract(archive, dir string) (string, error) {
 			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 				return "", err
 			}
-			sum, err := writeFile(target, os.O_EXCL, perm, tr)
+			sum, err := writeFile(target, perm, tr)
 			if err != nil {
 				return "", err
 			}

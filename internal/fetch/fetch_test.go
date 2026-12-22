@@ -12,8 +12,11 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 )
@@ -53,6 +56,36 @@ func wantAbsent(t *testing.T, path string) {
 	t.Helper()
 	if _, err := os.Lstat(path); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("%s exists (Lstat error: %v)", path, err)
+	}
+}
+
+// wantOnly fails if dir holds anything but names, such as a scratch file.
+func wantOnly(t *testing.T, dir string, names ...string) {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, e := range entries {
+		got = append(got, e.Name())
+	}
+	if !slices.Equal(got, names) {
+		t.Errorf("%s holds %q, want %q", dir, got, names)
+	}
+}
+
+func wantMode(t *testing.T, path string, want fs.FileMode) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		return // no permission bits
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := info.Mode().Perm(); got != want {
+		t.Errorf("%s: mode %o, want %o", path, got, want)
 	}
 }
 
@@ -121,8 +154,10 @@ func TestFileBadHash(t *testing.T) {
 	if !errors.As(err, &mismatch) {
 		t.Fatalf("err = %v, want *MismatchError", err)
 	}
-	if !strings.Contains(err.Error(), u) {
-		t.Errorf("err = %v, want it to name the URL", err)
+	for _, part := range []string{u, "downloaded bytes", dest + " not written"} {
+		if !strings.Contains(err.Error(), part) {
+			t.Errorf("err = %v, want it to say %q", err, part)
+		}
 	}
 	wantAbsent(t, dest)
 	wantAbsent(t, dest+".part")
@@ -135,22 +170,28 @@ func TestFileInterrupted(t *testing.T) {
 		w.Write(payload[:len(payload)/2])
 	}))
 	defer broken.Close()
-	dest := filepath.Join(t.TempDir(), "m.bin")
+	dir := filepath.Join(t.TempDir(), "data [1]")
+	dest := filepath.Join(dir, "m.bin")
 	if err := File(context.Background(), broken.URL, hashOf(payload), dest, nil); err == nil {
 		t.Fatal("no error from a cut-off download")
 	}
 	wantAbsent(t, dest)
 
-	// What a killed process leaves behind, longer than the real file.
-	if err := os.WriteFile(dest+".part", bytes.Repeat([]byte("x"), 2*len(payload)), 0o644); err != nil {
-		t.Fatal(err)
+	wantOnly(t, dir)
+
+	// What killed processes leave behind.
+	for _, stale := range []string{dest + ".part", dest + ".part123"} {
+		if err := os.WriteFile(stale, []byte("half"), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	u, _ := serve(t, payload)
 	if err := File(context.Background(), u, hashOf(payload), dest, nil); err != nil {
 		t.Fatal(err)
 	}
 	wantContent(t, dest, payload)
-	wantAbsent(t, dest+".part")
+	wantOnly(t, dir, "m.bin")
+	wantMode(t, dest, 0o644)
 }
 
 func TestFileStatus(t *testing.T) {
@@ -180,6 +221,74 @@ func TestFileCancelled(t *testing.T) {
 		}
 		wantAbsent(t, dest)
 	}
+}
+
+type writerFunc func([]byte)
+
+func (f writerFunc) Write(p []byte) (int, error) {
+	f(p)
+	return len(p), nil
+}
+
+// A second run for the same dest starts while the first is mid-download. One
+// of them may fail, but neither may report success over wrong bytes.
+func TestFileConcurrent(t *testing.T) {
+	half, tenth := len(payload)/2, len(payload)/10
+	aHalf, aMore, aRelease := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	bStarted, bRelease := make(chan struct{}), make(chan struct{})
+	var requests atomic.Int32
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", strconv.Itoa(len(payload)))
+		send := func(b []byte) {
+			w.Write(b)
+			w.(http.Flusher).Flush()
+		}
+		if requests.Add(1) == 1 {
+			send(payload[:half])
+			<-aHalf
+			send(payload[half : half+tenth])
+			<-aRelease
+			send(payload[half+tenth:])
+			return
+		}
+		send(payload[:1])
+		<-bRelease
+		send(payload[1:])
+	}))
+	defer s.Close()
+
+	dir := t.TempDir()
+	dest := filepath.Join(dir, "m.bin")
+	run := func(progress writerFunc) <-chan error {
+		done := make(chan error, 1)
+		go func() { done <- File(context.Background(), s.URL, hashOf(payload), dest, progress) }()
+		return done
+	}
+	// A line is printed before its bytes are written, so once A reports 60 %
+	// the first half is in its scratch file.
+	a := run(func(line []byte) {
+		switch {
+		case bytes.Contains(line, []byte(" 50%")):
+			close(aHalf)
+		case bytes.Contains(line, []byte(" 60%")):
+			close(aMore)
+		}
+	})
+	<-aMore
+	var once sync.Once // B's first line means its scratch file is open
+	b := run(func([]byte) { once.Do(func() { close(bStarted) }) })
+	<-bStarted
+
+	close(aRelease)
+	if err := <-a; err == nil {
+		wantContent(t, dest, payload)
+	}
+	close(bRelease)
+	if err := <-b; err != nil {
+		t.Errorf("second run: %v", err)
+	}
+	wantContent(t, dest, payload)
+	wantOnly(t, dir, "m.bin")
 }
 
 func TestFileURL(t *testing.T) {

@@ -29,6 +29,17 @@ func (e *MismatchError) Error() string {
 	return fmt.Sprintf("%s: sha256 is %s, want %s", e.Path, e.Got, e.Want)
 }
 
+// badDownloadError is a *MismatchError about downloaded bytes, which never
+// reached Path.
+type badDownloadError struct{ mismatch MismatchError }
+
+func (e *badDownloadError) Error() string {
+	return fmt.Sprintf("downloaded bytes have sha256 %s, want %s; %s not written",
+		e.mismatch.Got, e.mismatch.Want, e.mismatch.Path)
+}
+
+func (e *badDownloadError) Unwrap() error { return &e.mismatch }
+
 // File makes dest hold the file at url (http, https or file) with the given
 // sha256. A dest that already matches is kept without a request, and one that
 // doesn't is left alone and reported as a *MismatchError. progress gets a
@@ -49,8 +60,10 @@ func File(ctx context.Context, url, sha256, dest string, progress io.Writer) err
 	return nil
 }
 
-// download streams url into dest+".part" and renames it once the hash
-// matches. There's no resume: a .part left by an earlier run is truncated.
+// download streams url into a scratch file of its own, dest+".part*", and
+// renames it once the hash matches. There's no resume: scratch files of
+// earlier runs are removed. A run still going loses its file that way and
+// fails at the rename.
 func download(ctx context.Context, url, want, dest string, progress io.Writer) (err error) {
 	src, size, err := open(ctx, url)
 	if err != nil {
@@ -61,9 +74,15 @@ func download(ctx context.Context, url, want, dest string, progress io.Writer) (
 	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
 		return err
 	}
-	part := dest + ".part"
+	removeStale(dest + ".part")
+	f, err := os.CreateTemp(filepath.Dir(dest), filepath.Base(dest)+".part*")
+	if err != nil {
+		return err
+	}
+	part := f.Name()
 	defer func() {
 		if err != nil {
+			f.Close() // a second Close after writeClose is harmless
 			os.Remove(part)
 		}
 	}()
@@ -72,12 +91,16 @@ func download(ctx context.Context, url, want, dest string, progress io.Writer) (
 	if progress != nil {
 		r = io.TeeReader(r, &meter{w: progress, name: filepath.Base(dest), size: size})
 	}
-	got, err := writeFile(part, os.O_TRUNC, 0o644, r)
+	got, err := writeClose(f, r)
 	if err != nil {
 		return err
 	}
 	if got != want {
-		return &MismatchError{Path: dest, Want: want, Got: got}
+		return &badDownloadError{MismatchError{Path: dest, Want: want, Got: got}}
+	}
+	// CreateTemp makes the file private.
+	if err := os.Chmod(part, 0o644); err != nil {
+		return err
 	}
 	return os.Rename(part, dest)
 }
@@ -137,15 +160,22 @@ func filePath(u *url.URL, goos string) (string, error) {
 	return u.Path, nil
 }
 
-// writeFile copies r into path and returns the sha256 of what it wrote. The
-// data is on disk when it returns, so a rename that follows can't outlive it.
-func writeFile(path string, flag int, perm fs.FileMode, r io.Reader) (string, error) {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|flag, perm)
+// writeFile creates path, which must not exist, and fills it from r as
+// writeClose does.
+func writeFile(path string, perm fs.FileMode, r io.Reader) (string, error) {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
 	if err != nil {
 		return "", err
 	}
+	return writeClose(f, r)
+}
+
+// writeClose copies r into f, closes it and returns the sha256 of what it
+// wrote. The data is on disk when it returns, so a rename that follows can't
+// outlive it.
+func writeClose(f *os.File, r io.Reader) (string, error) {
 	h := sha256.New()
-	_, err = io.Copy(io.MultiWriter(f, h), r)
+	_, err := io.Copy(io.MultiWriter(f, h), r)
 	if err == nil {
 		err = f.Sync()
 	}
@@ -156,6 +186,23 @@ func writeFile(path string, flag int, perm fs.FileMode, r io.Reader) (string, er
 		return "", err
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// removeStale removes what earlier runs left: everything next to prefix whose
+// name starts like it. It's best effort. Each one is renamed first, which is
+// atomic, so a run that is still going can't publish something half removed.
+func removeStale(prefix string) {
+	dir, base := filepath.Dir(prefix), filepath.Base(prefix)
+	entries, _ := os.ReadDir(dir) // not a glob: dir may hold [ or *
+	for _, e := range entries {
+		if !strings.HasPrefix(e.Name(), base) {
+			continue
+		}
+		old := filepath.Join(dir, e.Name())
+		if os.Rename(old, old+".old") == nil {
+			os.RemoveAll(old + ".old")
+		}
+	}
 }
 
 func hashFile(path string) (string, error) {

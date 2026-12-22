@@ -127,13 +127,15 @@ func TestUnpackInterrupted(t *testing.T) {
 		wantAbsent(t, dir+".tmp")
 	}
 
-	// A killed process leaves its .tmp behind.
-	if err := os.MkdirAll(dir+".tmp", 0o755); err != nil {
-		t.Fatal(err)
-	}
-	for _, name := range []string{"server", "stale"} {
-		if err := os.WriteFile(filepath.Join(dir+".tmp", name), []byte("half"), 0o644); err != nil {
+	// Killed processes leave their scratch dirs behind.
+	for _, tmp := range []string{dir + ".tmp", dir + ".tmp123"} {
+		if err := os.MkdirAll(tmp, 0o700); err != nil {
 			t.Fatal(err)
+		}
+		for _, name := range []string{"server", "stale"} {
+			if err := os.WriteFile(filepath.Join(tmp, name), []byte("half"), 0o644); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 	if err := Unpack(writeArchive(t, full), dir); err != nil {
@@ -141,6 +143,8 @@ func TestUnpackInterrupted(t *testing.T) {
 	}
 	wantContent(t, filepath.Join(dir, "server"), []byte("binary"))
 	wantAbsent(t, filepath.Join(dir, "stale"))
+	wantOnly(t, filepath.Dir(dir), "e")
+	wantMode(t, dir, 0o755)
 }
 
 func TestUnpackKeepsExisting(t *testing.T) {
@@ -222,4 +226,22 @@ func TestVerify(t *testing.T) {
 			t.Error("no error")
 		}
 	})
+}
+
+// What a second run removing our scratch dir mid-extraction would leave: the
+// tree made again without the earlier files, and the full manifest.
+func TestPublishMissingFile(t *testing.T) {
+	root := t.TempDir()
+	tmp, dir := filepath.Join(root, "e.tmp1"), filepath.Join(root, "e")
+	if err := os.Mkdir(tmp, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tmp, "b"), []byte("b"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	manifest := hashOf([]byte("a")) + "  a\n" + hashOf([]byte("b")) + "  b\n"
+	if err := publish(tmp, manifest, dir); err == nil {
+		t.Error("no error")
+	}
+	wantAbsent(t, dir)
 }
