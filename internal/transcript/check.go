@@ -19,7 +19,7 @@ const (
 // empty for its length. Real audio can trigger both, so they aren't errors.
 func Check(t Transcript) []string {
 	warnings := checkLoop(t.Segments)
-	words := len(strings.Fields(t.Text))
+	words := CountWords(t.Text)
 	if t.Duration >= emptySeconds && float64(words) < emptyWPM*t.Duration/60 {
 		warnings = append(warnings, fmt.Sprintf("suspected empty: %d words in %s of audio",
 			words, timestamp(t.Duration, false)))

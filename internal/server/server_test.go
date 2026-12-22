@@ -380,6 +380,14 @@ func TestLogIsDiscreet(t *testing.T) {
 	if !strings.HasPrefix(logs, "10 bytes, 4.0 s of audio, ") || !strings.HasSuffix(logs, ", 2 words, 0 warnings\n") {
 		t.Errorf("log:\n%s", logs)
 	}
+
+	e.runner.script = func(context.Context) (transcript.Transcript, error) {
+		return transcript.Transcript{Duration: 4, Text: "こんにちは。"}, nil
+	}
+	postParts(t, e, smallFile)
+	if logs := e.logs.String(); !strings.HasSuffix(logs, ", 5 words, 0 warnings\n") {
+		t.Errorf("log:\n%s", logs)
+	}
 }
 
 // blockingRunner makes the runner wait for release or its context.

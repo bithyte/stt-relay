@@ -278,7 +278,7 @@ func (s *Server) transcribe(w http.ResponseWriter, r *http.Request) *reply {
 		return errReply(http.StatusInternalServerError, "transcription failed")
 	}
 	s.Log.Printf("%d bytes, %.1f s of audio, %.1f s, %d words, %d warnings",
-		up.size, res.Duration, took, len(strings.Fields(res.Text)), len(res.Warnings))
+		up.size, res.Duration, took, transcript.CountWords(res.Text), len(res.Warnings))
 	rep = &reply{status: http.StatusOK, contentType: contentType, body: body}
 	if len(res.Warnings) > 0 {
 		rep.header = http.Header{"X-Stt-Relay-Warnings": {asciiJSON(res.Warnings)}}

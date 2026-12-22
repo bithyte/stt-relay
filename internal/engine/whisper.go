@@ -199,7 +199,7 @@ func joinTokens(tokens []whisperToken) []transcript.Word {
 			if !isPause(w.End, end) {
 				w.End = end
 			}
-		case stretched && strings.ContainsFunc(t.Word, isUnspaced):
+		case stretched && strings.ContainsFunc(t.Word, transcript.IsUnspaced):
 			// Without spaces the word can be all that was said, so only the
 			// token is moved, to the side where movePaused would put a word.
 			if i == lastText && (n > 0 || !isPunct(w.Word)) {
@@ -266,15 +266,10 @@ func movePaused(words []transcript.Word, pauses map[int]pause) {
 // resumesUnspaced reports whether token, at start, comes after a pause in w,
 // with both in a script that has no spaces between words.
 func resumesUnspaced(w transcript.Word, token string, start float64) bool {
-	return isPause(w.End, start) && strings.ContainsFunc(w.Word, isUnspaced) && strings.ContainsFunc(token, isUnspaced)
+	return isPause(w.End, start) && strings.ContainsFunc(w.Word, transcript.IsUnspaced) && strings.ContainsFunc(token, transcript.IsUnspaced)
 }
 
 func isSpoken(r rune) bool { return unicode.IsLetter(r) || unicode.IsNumber(r) }
-
-func isUnspaced(r rune) bool {
-	return unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana,
-		unicode.Thai, unicode.Lao, unicode.Khmer, unicode.Myanmar)
-}
 
 // isPunct reports whether s has nothing but punctuation and spaces. Symbols
 // such as a music note count as text.
