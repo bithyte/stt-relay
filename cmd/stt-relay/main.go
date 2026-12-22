@@ -52,16 +52,33 @@ type env struct {
 }
 
 func main() {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	// A second signal kills, for the steps that don't watch ctx.
-	context.AfterFunc(ctx, stop)
-	os.Exit(run(ctx, os.Args[1:], env{
+	os.Exit(run(signalContext(), os.Args[1:], env{
 		engines:   lock.Engines(),
 		models:    lock.Models(),
 		detect:    func() (string, error) { return platform.Detect(platform.Host()) },
 		dataDir:   platform.DataDir,
 		configDir: platform.ConfigDir,
 	}, os.Stdout, os.Stderr))
+}
+
+// signalContext returns a context that ends when we're told to stop: by Ctrl-C,
+// SIGTERM, or SIGHUP, which a closed terminal sends.
+func signalContext() context.Context {
+	signals := []os.Signal{os.Interrupt, syscall.SIGTERM}
+	hangup := !signal.Ignored(syscall.SIGHUP) // it is under nohup
+	if hangup {
+		signals = append(signals, syscall.SIGHUP)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), signals...)
+	context.AfterFunc(ctx, func() {
+		// A second signal kills, for the steps that don't watch ctx. But a
+		// terminal can send SIGHUP twice, and nobody chose to do that.
+		if hangup {
+			signal.Ignore(syscall.SIGHUP)
+		}
+		stop()
+	})
+	return ctx
 }
 
 func run(ctx context.Context, args []string, e env, stdout, stderr io.Writer) int {
@@ -326,7 +343,7 @@ func serve(ctx context.Context, c config.Config, stderr io.Writer) error {
 
 	srv := server.New(c, version, sup)
 	srv.Log = logger
-	hs := &http.Server{Handler: srv.Handler(), ReadHeaderTimeout: 30 * time.Second, ErrorLog: logger}
+	hs := &http.Server{Handler: srv.Handler(), ReadHeaderTimeout: 30 * time.Second, IdleTimeout: 2 * time.Minute, ErrorLog: logger}
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- hs.Serve(ln) }()
 	logger.Printf("listening on %s, running on %s", ln.Addr(), cmp.Or(sup.GPU(), "the CPU"))

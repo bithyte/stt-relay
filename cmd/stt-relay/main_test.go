@@ -26,8 +26,6 @@ import (
 	"github.com/bithyte/stt-relay/internal/lock"
 )
 
-func TestMain(m *testing.M) { enginetest.Main(m) }
-
 func writeFile(t *testing.T, path string, body []byte) lock.Model {
 	t.Helper()
 	if err := os.WriteFile(path, body, 0o644); err != nil {
