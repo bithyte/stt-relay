@@ -15,6 +15,11 @@ import (
 // would stay on screen through it.
 const splitGap = 2.0
 
+// longToken is more seconds than any token is spoken for. In recordings all
+// took 1.1 s at most, but for the ones with a silence inside. A music note can
+// last.
+const longToken = 3.0
+
 // whisperReply is what whisper-server v1.9.6 sends as verbose_json, without
 // the fields that aren't used.
 type whisperReply struct {
@@ -115,14 +120,18 @@ func splitSegment(s whisperSegment) ([]transcript.Segment, []transcript.Word) {
 
 // joinTokens makes words of a segment's tokens. A word starts at a leading
 // space, which it keeps, and at the first token. In a script without spaces it
-// also starts after a pause; in others a pause inside a word stays there.
+// also starts after a pause.
 //
-// The engine can put punctuation and blanks anywhere in a pause, or stretch
-// them across it, so they don't carry a word's end or start over one.
+// With VAD the engine hears no silences, and its times are a few tenths of a
+// second off. So a token can end up on both sides of a pause, stretched over
+// all of it. No word is to last that long: movePaused puts it on one side.
+// Punctuation and blanks can be anywhere in a pause, and don't carry a word's
+// end or start over it.
 //
 // It returns nil if any token has no times.
 func joinTokens(tokens []whisperToken) []transcript.Word {
 	var words []transcript.Word
+	pauses := map[int]pause{} // by the index of the word they are in
 	for i, t := range tokens {
 		if t.Start == nil || t.End == nil || *t.Start < 0 || *t.End < 0 {
 			return nil
@@ -131,20 +140,63 @@ func joinTokens(tokens []whisperToken) []transcript.Word {
 		if i == 0 || strings.HasPrefix(t.Word, " ") || resumesUnspaced(words[len(words)-1], t.Word, start) {
 			words = append(words, transcript.Word{Start: start, End: start})
 		}
-		w := &words[len(words)-1]
-		if isPunct(t.Word) {
+		n := len(words) - 1
+		stretched := end-start >= longToken && strings.ContainsFunc(t.Word, isSpoken)
+		w := &words[n]
+		switch {
+		case isPunct(t.Word):
 			if !isPause(w.End, end) {
 				w.End = end
 			}
-		} else {
-			if isPunct(w.Word) && isPause(w.End, start) {
-				w.Start = start
+		case stretched && strings.ContainsFunc(t.Word, isUnspaced):
+			w.End = start // the next token starts a word
+		default:
+			if isPause(w.End, start) {
+				if isPunct(w.Word) {
+					w.Start = start
+				} else {
+					pauses[n] = pauses[n].join(w.End, start)
+				}
+			}
+			if stretched {
+				pauses[n] = pauses[n].join(start, end)
 			}
 			w.End = end
 		}
 		w.Word += t.Word
 	}
+	movePaused(words, pauses)
 	return words
+}
+
+// pause is a silence inside a word, from the end of what's before it to the
+// start of what's after it.
+type pause struct{ from, to float64 }
+
+// join returns p extended to a later pause in the same word.
+func (p pause) join(from, to float64) pause {
+	if p != (pause{}) {
+		from = p.from
+	}
+	return pause{from, to}
+}
+
+// movePaused puts each word that has a pause inside on one side of it. The
+// times don't tell which. In recordings it was nearly always the first words
+// after the silence that started too early, so that's where the word goes,
+// unless it's the last of several.
+func movePaused(words []transcript.Word, pauses map[int]pause) {
+	last := len(words) - 1
+	for last > 0 && isPunct(words[last].Word) {
+		last--
+	}
+	for i, p := range pauses {
+		if i == last && i > 0 {
+			words[i].End = p.from
+		} else {
+			words[i].Start = p.to
+		}
+	}
 }
 
 // resumesUnspaced reports whether token, at start, comes after a pause in w,
@@ -152,6 +204,8 @@ func joinTokens(tokens []whisperToken) []transcript.Word {
 func resumesUnspaced(w transcript.Word, token string, start float64) bool {
 	return isPause(w.End, start) && strings.ContainsFunc(w.Word, isUnspaced) && strings.ContainsFunc(token, isUnspaced)
 }
+
+func isSpoken(r rune) bool { return unicode.IsLetter(r) || unicode.IsNumber(r) }
 
 func isUnspaced(r rune) bool {
 	return unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana,

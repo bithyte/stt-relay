@@ -82,8 +82,36 @@ func TestWhisperPauses(t *testing.T) {
 			words{{Word: "你好世界", Start: 28, End: 33}}},
 		{"inside a word",
 			tokens{tok(" compo", 28, 30.3), tok("nentă", 51.1, 51.5)},
-			segments{{ID: 0, Start: 28, End: 51.5, Text: "componentă"}},
-			words{{Word: "componentă", Start: 28, End: 51.5}}},
+			segments{{ID: 0, Start: 51.1, End: 51.5, Text: "componentă"}},
+			words{{Word: "componentă", Start: 51.1, End: 51.5}}},
+		{"word across the pause",
+			tokens{tok(" Nu", 30, 30.3), tok(" este", 30.3, 51.1), tok(" singurul", 51.1, 51.5)},
+			segments{{ID: 0, Start: 30, End: 30.3, Text: "Nu"}, {ID: 1, Start: 51.1, End: 51.5, Text: "este singurul"}},
+			words{{Word: "Nu", Start: 30, End: 30.3}, {Word: "este", Start: 51.1, End: 51.1}, {Word: "singurul", Start: 51.1, End: 51.5}}},
+		{"start of a word across the pause",
+			tokens{tok(" de", 30, 30.3), tok(" as", 30.3, 51.1), tok("emenea", 51.1, 51.5), tok(" să", 51.5, 52)},
+			segments{{ID: 0, Start: 30, End: 30.3, Text: "de"}, {ID: 1, Start: 51.1, End: 52, Text: "asemenea să"}},
+			words{{Word: "de", Start: 30, End: 30.3}, {Word: "asemenea", Start: 51.1, End: 51.5}, {Word: "să", Start: 51.5, End: 52}}},
+		{"end of a word across the pause",
+			tokens{tok(" Po", 30, 30.3), tok("ate", 30.3, 51.1), tok(" doriți", 51.1, 51.5)},
+			segments{{ID: 0, Start: 51.1, End: 51.5, Text: "Poate doriți"}},
+			words{{Word: "Poate", Start: 51.1, End: 51.1}, {Word: "doriți", Start: 51.1, End: 51.5}}},
+		{"last word across the pause",
+			tokens{tok(" fețele", 28, 29), tok(" acoper", 29, 30.3), tok("ite", 30.3, 51.1), tok(".", 51.1, 51.3)},
+			segments{{ID: 0, Start: 28, End: 30.3, Text: "fețele acoperite."}},
+			words{{Word: "fețele", Start: 28, End: 29}, {Word: "acoperite.", Start: 29, End: 30.3}}},
+		{"only word across the pause",
+			tokens{tok(" Da", 30.3, 51.1), tok(".", 51.1, 51.3)},
+			segments{{ID: 0, Start: 51.1, End: 51.3, Text: "Da."}},
+			words{{Word: "Da.", Start: 51.1, End: 51.3}}},
+		{"music",
+			tokens{tok(" ♪", 28, 53)},
+			segments{{ID: 0, Start: 28, End: 53, Text: "♪"}},
+			words{{Word: "♪", Start: 28, End: 53}}},
+		{"Chinese across the pause",
+			tokens{tok("你", 28, 30.3), tok("好", 30.3, 51.1), tok("世界", 51.1, 53)},
+			segments{{ID: 0, Start: 28, End: 30.3, Text: "你好"}, {ID: 1, Start: 51.1, End: 53, Text: "世界"}},
+			words{{Word: "你好", Start: 28, End: 30.3}, {Word: "世界", Start: 51.1, End: 53}}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			text := ""
@@ -120,7 +148,7 @@ func TestWhisperSplitsAtGaps(t *testing.T) {
 		{ID: 0, Start: 0.32, End: 1.5, Text: "Bună ziua."},
 		{ID: 1, Start: 28.18, End: 30.3, Text: "O componentă importantă, apoi pauză."},
 		// The 1.8 s before "lecția" don't split.
-		{ID: 2, Start: 51.1, End: 58.24, Text: "Continuăm lecția."},
+		{ID: 2, Start: 51.1, End: 54.5, Text: "Continuăm lecția."},
 	})
 	if want := "Bună ziua. O componentă importantă, apoi pauză. Continuăm lecția."; got.Text != want {
 		t.Errorf("text %q, want %q", got.Text, want)

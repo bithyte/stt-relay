@@ -40,8 +40,8 @@
         {"word": " Continu", "start": 51.1, "end": 51.6, "t_dtw": -1, "probability": 0.94},
         {"word": "ăm", "start": 51.6, "end": 51.9, "t_dtw": -1, "probability": 0.99},
         {"word": " lec", "start": 53.7, "end": 54.0, "t_dtw": -1, "probability": 0.98},
-        {"word": "ția", "start": 54.0, "end": 58.1, "t_dtw": -1, "probability": 0.99},
-        {"word": ".", "start": 58.1, "end": 58.24, "t_dtw": -1, "probability": 0.9}
+        {"word": "ția", "start": 54.0, "end": 54.4, "t_dtw": -1, "probability": 0.99},
+        {"word": ".", "start": 54.4, "end": 54.5, "t_dtw": -1, "probability": 0.9}
       ],
       "temperature": 0.0,
       "avg_logprob": -0.24,
