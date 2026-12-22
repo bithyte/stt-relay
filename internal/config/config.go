@@ -165,12 +165,18 @@ func Path(dir, engine string) string {
 	return filepath.Join(dir, engine+".json")
 }
 
+// UsageError is a wrong or missing choice of engine or config file. It is returned as a value, not a pointer.
+type UsageError struct{ Msg string }
+
+func (e UsageError) Error() string { return e.Msg }
+
 // Pick returns the config file to use: the engine's if one is named, else
-// that of the only engine installed under dir.
+// that of the only engine installed under dir. A named engine's file may not
+// exist. A choice that can't be followed is a UsageError.
 func Pick(dir, engine string) (string, error) {
 	if engine != "" {
 		if err := checkEngine(engine); err != nil {
-			return "", err
+			return "", UsageError{err.Error()}
 		}
 		return Path(dir, engine), nil
 	}
@@ -185,9 +191,9 @@ func Pick(dir, engine string) (string, error) {
 	}
 	switch len(found) {
 	case 0:
-		return "", errors.New("no engine is installed, run `stt-relay install`")
+		return "", errors.New("no engine is installed, run `stt-relay install --engine NAME`")
 	case 1:
 		return Path(dir, found[0]), nil
 	}
-	return "", fmt.Errorf("more than one engine is installed (%s), choose one with --engine", strings.Join(found, ", "))
+	return "", UsageError{fmt.Sprintf("more than one engine is installed (%s), choose one with --engine", strings.Join(found, ", "))}
 }

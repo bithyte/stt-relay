@@ -1,4 +1,5 @@
-package engine
+// Package enginetest lets a test binary play the engine that engine.Start runs.
+package enginetest
 
 import (
 	"fmt"
@@ -8,26 +9,29 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/bithyte/stt-relay/internal/config"
 )
 
-// whisperLog is what whisper-server prints about the GPU, with the line that
+// WhisperLog is what whisper-server prints about the GPU, with the line that
 // counts well before the last ones.
-var whisperLog = "whisper_backend_init_gpu: device 0: Vulkan0 (type: 1)\n" +
+var WhisperLog = "whisper_backend_init_gpu: device 0: Vulkan0 (type: 1)\n" +
 	"whisper_backend_init_gpu: found GPU device 0: Vulkan0 (type: 1, cnt: 0)\n" +
 	"whisper_backend_init_gpu: using Vulkan0 backend\n" +
-	strings.Repeat("whisper_init_state: compute buffer\n", 2*tailLines) +
+	strings.Repeat("whisper_init_state: compute buffer\n", 40) +
 	"whisper_backend_init_gpu: no GPU found\n"
 
 const floodLines = 20000
 
-// TestMain turns the test binary into a fake engine if STT_FAKE_ENGINE is set.
-// The value is the mode, see fakeEngine.
-func TestMain(m *testing.M) {
+// Main is for a package's TestMain. It turns the test binary into a fake engine
+// if STT_FAKE_ENGINE is set. The value is the mode, see fakeEngine.
+func Main(m *testing.M) {
 	if mode := os.Getenv("STT_FAKE_ENGINE"); mode != "" {
 		// The tests stop their children. This is for when the test process
 		// itself is killed or times out.
@@ -35,6 +39,32 @@ func TestMain(m *testing.M) {
 		os.Exit(fakeEngine(mode, os.Args[1:]))
 	}
 	os.Exit(m.Run())
+}
+
+// Config makes engine.Start run this test binary as an engine in the given
+// mode. SetMode changes it for later starts. The returned dir is where temp
+// dirs go; it must be empty in the end.
+func Config(t *testing.T, mode string) (config.Config, string) {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	t.Setenv("TMP", tmp) // Windows
+	SetMode(t, mode)
+	c := config.Default("whisper")
+	c.EngineBin = exe
+	c.Model = "model.bin"
+	c.FFmpegDir = filepath.Join(tmp, "no-such-ffmpeg")
+	return c, tmp
+}
+
+// SetMode sets the mode of the engines started from now on.
+func SetMode(t *testing.T, mode string) {
+	t.Helper()
+	t.Setenv("STT_FAKE_ENGINE", mode)
 }
 
 func fakeEngine(mode string, args []string) int {
@@ -85,6 +115,9 @@ func fakeEngine(mode string, args []string) int {
 		switch mode {
 		case "crash":
 			os.Exit(3)
+		case "hang":
+			fmt.Fprintln(os.Stderr, "hanging")
+			select {}
 		case "loop":
 			text, n = "again", 10
 		}
@@ -92,7 +125,7 @@ func fakeEngine(mode string, args []string) int {
 		fmt.Fprintf(w, `{"task":"transcribe","language":"english","duration":10,"segments":[%s]}`,
 			strings.TrimSuffix(strings.Repeat(segment+",", n), ","))
 	})
-	mux.HandleFunc("/flood", func(w http.ResponseWriter, r *http.Request) { io.WriteString(os.Stdout, floodText()) })
+	mux.HandleFunc("/flood", func(w http.ResponseWriter, r *http.Request) { io.WriteString(os.Stdout, FloodText()) })
 
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
@@ -101,7 +134,7 @@ func fakeEngine(mode string, args []string) int {
 	}
 	// The address goes first, for tests that need it before Start returns.
 	// The last line has no end yet when /health starts to answer.
-	fmt.Fprintf(os.Stderr, "%s\n%sunfinished", addr, whisperLog)
+	fmt.Fprintf(os.Stderr, "%s\n%sunfinished", addr, WhisperLog)
 	fmt.Fprintln(os.Stderr, http.Serve(ln, mux))
 	return 1
 }
@@ -117,7 +150,7 @@ func startLeftover() {
 	}
 }
 
-// floodText is more than a pipe holds, and its last line doesn't end either.
-func floodText() string {
+// FloodText is more than a pipe holds, and its last line doesn't end either.
+func FloodText() string {
 	return " line\n" + strings.Repeat("0123456789\n", floodLines) + "last words"
 }

@@ -1,13 +1,17 @@
 package engine
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/bithyte/stt-relay/internal/engine/enginetest"
+)
 
 func TestParseGPU(t *testing.T) {
 	const parakeet = "parakeet-server: 2026/12/22 10:00:00 libparakeet 1.9.6, "
 	tests := []struct {
 		name, engine, log, want string
 	}{
-		{"whisper", "whisper", whisperLog, "Vulkan0"},
+		{"whisper", "whisper", enginetest.WhisperLog, "Vulkan0"},
 		{"whisper CRLF", "whisper", "whisper_backend_init_gpu: using CUDA0 backend\r\n", "CUDA0"},
 		{"whisper without a using line", "whisper", "whisper_backend_init_gpu: no GPU found\n", ""},
 		{"whisper, nothing logged", "whisper", "", ""},

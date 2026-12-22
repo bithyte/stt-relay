@@ -17,26 +17,10 @@ import (
 	"time"
 
 	"github.com/bithyte/stt-relay/internal/config"
+	"github.com/bithyte/stt-relay/internal/engine/enginetest"
 )
 
-// fakeConfig makes Start run this test binary as an engine in the given mode.
-// The returned dir is where temp dirs go; it must be empty in the end.
-func fakeConfig(t *testing.T, mode string) (config.Config, string) {
-	t.Helper()
-	exe, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	tmp := t.TempDir()
-	t.Setenv("TMPDIR", tmp)
-	t.Setenv("TMP", tmp) // Windows
-	t.Setenv("STT_FAKE_ENGINE", mode)
-	c := config.Default("whisper")
-	c.EngineBin = exe
-	c.Model = "model.bin"
-	c.FFmpegDir = filepath.Join(tmp, "no-such-ffmpeg")
-	return c, tmp
-}
+func TestMain(m *testing.M) { enginetest.Main(m) }
 
 func start(t *testing.T, ctx context.Context, c config.Config, log io.Writer) *Process {
 	t.Helper()
@@ -83,7 +67,7 @@ func waitDone(t *testing.T, p *Process) {
 }
 
 func TestStartHealthy(t *testing.T) {
-	c, _ := fakeConfig(t, "healthy")
+	c, _ := enginetest.Config(t, "healthy")
 	p := start(t, t.Context(), c, io.Discard)
 	if !strings.HasPrefix(p.URL(), "http://127.0.0.1:") {
 		t.Errorf("URL %q", p.URL())
@@ -132,7 +116,7 @@ func (l *lateLog) Write(b []byte) (int, error) {
 }
 
 func TestGPUWithLateLog(t *testing.T) {
-	c, _ := fakeConfig(t, "healthy")
+	c, _ := enginetest.Config(t, "healthy")
 	p := start(t, t.Context(), c, &lateLog{t: t})
 	if got := p.GPU(); got != "Vulkan0" {
 		t.Errorf("GPU %q, want Vulkan0", got)
@@ -140,19 +124,19 @@ func TestGPUWithLateLog(t *testing.T) {
 }
 
 func TestLogIsComplete(t *testing.T) {
-	c, _ := fakeConfig(t, "healthy")
+	c, _ := enginetest.Config(t, "healthy")
 	var log bytes.Buffer
 	p := start(t, t.Context(), c, &log)
 	get(t, p.URL()+"/flood") // hangs if nobody drains the pipe
 	p.Stop()
-	want := strings.TrimPrefix(p.URL(), "http://") + "\n" + whisperLog + "unfinished" + floodText()
+	want := strings.TrimPrefix(p.URL(), "http://") + "\n" + enginetest.WhisperLog + "unfinished" + enginetest.FloodText()
 	if got := log.String(); got != want {
 		t.Errorf("the log has %d bytes, want %d; it starts with %.300q", len(got), len(want), got)
 	}
 }
 
 func TestStop(t *testing.T) {
-	c, tmp := fakeConfig(t, "healthy")
+	c, tmp := enginetest.Config(t, "healthy")
 	p := start(t, t.Context(), c, io.Discard)
 	if err := os.WriteFile(filepath.Join(p.tmpDir, "upload"), nil, 0o600); err != nil {
 		t.Fatal(err)
@@ -182,7 +166,7 @@ func TestStop(t *testing.T) {
 }
 
 func TestStopKills(t *testing.T) {
-	c, tmp := fakeConfig(t, "stubborn")
+	c, tmp := enginetest.Config(t, "stubborn")
 	old := stopGrace
 	stopGrace = 200 * time.Millisecond
 	defer func() { stopGrace = old }()
@@ -214,7 +198,7 @@ func (l *lockedLog) String() string {
 }
 
 func TestStopLeftoverChild(t *testing.T) {
-	c, tmp := fakeConfig(t, "keepchild")
+	c, tmp := enginetest.Config(t, "keepchild")
 	log := &lockedLog{}
 	p := start(t, t.Context(), c, log)
 	for deadline := time.Now().Add(20 * time.Second); !strings.Contains(log.String(), "still here"); time.Sleep(10 * time.Millisecond) {
@@ -229,7 +213,7 @@ func TestStopLeftoverChild(t *testing.T) {
 
 // On Windows, say, an ffmpeg that outlives the engine keeps its files.
 func TestTmpDirStays(t *testing.T) {
-	c, tmp := fakeConfig(t, "healthy")
+	c, tmp := enginetest.Config(t, "healthy")
 	fail := errors.New("still in use")
 	old := removeAll
 	defer func() { removeAll = old }()
@@ -249,7 +233,7 @@ func TestTmpDirStays(t *testing.T) {
 }
 
 func TestStartExitZero(t *testing.T) {
-	c, tmp := fakeConfig(t, "badflag")
+	c, tmp := enginetest.Config(t, "badflag")
 	_, err := Start(t.Context(), c, io.Discard)
 	if err == nil {
 		t.Fatal("no error")
@@ -269,7 +253,7 @@ func TestStartExitZero(t *testing.T) {
 }
 
 func TestStartLeftoverChild(t *testing.T) {
-	c, tmp := fakeConfig(t, "leavechild")
+	c, tmp := enginetest.Config(t, "leavechild")
 	begin := time.Now()
 	_, err := Start(t.Context(), c, io.Discard)
 	if err == nil || !strings.Contains(err.Error(), "error: left a child") {
@@ -282,7 +266,7 @@ func TestStartLeftoverChild(t *testing.T) {
 }
 
 func TestStartNoBinary(t *testing.T) {
-	c, tmp := fakeConfig(t, "healthy")
+	c, tmp := enginetest.Config(t, "healthy")
 	c.EngineBin = filepath.Join(tmp, "gone")
 	if _, err := Start(t.Context(), c, io.Discard); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("got %v, want a not-exist error", err)
@@ -302,7 +286,7 @@ func (f *firstLine) Write(b []byte) (int, error) {
 }
 
 func TestStartCancelled(t *testing.T) {
-	c, tmp := fakeConfig(t, "loading")
+	c, tmp := enginetest.Config(t, "loading")
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	log := &firstLine{line: make(chan string, 1)}
@@ -329,7 +313,7 @@ func TestStartCancelled(t *testing.T) {
 }
 
 func TestCancelAfterStart(t *testing.T) {
-	c, tmp := fakeConfig(t, "healthy")
+	c, tmp := enginetest.Config(t, "healthy")
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	p := start(t, ctx, c, io.Discard)
@@ -339,7 +323,7 @@ func TestCancelAfterStart(t *testing.T) {
 }
 
 func TestDoneOnCrash(t *testing.T) {
-	c, tmp := fakeConfig(t, "healthy")
+	c, tmp := enginetest.Config(t, "healthy")
 	p := start(t, t.Context(), c, io.Discard)
 	if resp, err := http.Get(p.URL() + "/crash"); err == nil {
 		resp.Body.Close()
@@ -364,7 +348,7 @@ func TestExitBeatsHealth(t *testing.T) {
 }
 
 func TestCleanTmp(t *testing.T) {
-	c, _ := fakeConfig(t, "healthy")
+	c, _ := enginetest.Config(t, "healthy")
 	p := start(t, t.Context(), c, io.Discard)
 	if err := os.MkdirAll(filepath.Join(p.tmpDir, "dir", "sub"), 0o700); err != nil {
 		t.Fatal(err)

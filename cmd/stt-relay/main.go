@@ -3,19 +3,27 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
+	"log"
+	"net"
+	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
+	"time"
 
 	"github.com/bithyte/stt-relay/internal/config"
 	"github.com/bithyte/stt-relay/internal/install"
 	"github.com/bithyte/stt-relay/internal/lock"
 	"github.com/bithyte/stt-relay/internal/platform"
+	"github.com/bithyte/stt-relay/internal/server"
 )
 
 // version is set at build time with -ldflags -X main.version=...
@@ -25,6 +33,7 @@ const usage = `usage: stt-relay COMMAND [flags]
 
 commands:
   install    download an engine, ffmpeg and a model
+  serve      answer transcription requests over HTTP
 
 stt-relay COMMAND -h lists the command's flags.
 stt-relay --version prints the version.
@@ -60,6 +69,8 @@ func run(ctx context.Context, args []string, e env, stdout, stderr io.Writer) in
 	switch {
 	case command == "install":
 		return runInstall(ctx, args, e, stdout, stderr)
+	case command == "serve":
+		return runServe(ctx, args, e, stderr)
 	case command == "--version" && len(args) == 0:
 		fmt.Fprintln(stdout, "stt-relay", version)
 		return 0
@@ -90,7 +101,8 @@ func parseFlags(flags *flag.FlagSet, args []string, stderr io.Writer) (code int,
 // fail reports err and returns the exit code it calls for.
 func fail(stderr io.Writer, err error) int {
 	fmt.Fprintln(stderr, "stt-relay:", err)
-	if errors.Is(err, install.ErrUsage) {
+	var usage config.UsageError
+	if errors.Is(err, install.ErrUsage) || errors.As(err, &usage) {
 		return 2
 	}
 	return 1
@@ -159,4 +171,130 @@ func readEnginesLock(path string) ([]lock.Artifact, error) {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	return pins, nil
+}
+
+// loadConfig reads the config file at path, or without one that of the engine,
+// which may be left out if only one is installed.
+func loadConfig(e env, engine, path string) (config.Config, error) {
+	if path == "" {
+		dir, err := e.configDir()
+		if err != nil {
+			return config.Config{}, err
+		}
+		if path, err = config.Pick(dir, engine); err != nil {
+			return config.Config{}, err
+		}
+	}
+	c, err := config.Load(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return c, fmt.Errorf("there is no config at %s, run `stt-relay install --engine %s`", path, cmp.Or(engine, "NAME"))
+	}
+	if err == nil && engine != "" && engine != c.Engine {
+		err = config.UsageError{Msg: fmt.Sprintf("%s is for %s, not %s", path, c.Engine, engine)}
+	}
+	return c, err
+}
+
+func runServe(ctx context.Context, args []string, e env, stderr io.Writer) int {
+	var engine, path, host, token string
+	var port int
+	notEmpty := func(dst *string) func(string) error {
+		return func(s string) error {
+			if s == "" {
+				return errors.New("it's empty")
+			}
+			*dst = s
+			return nil
+		}
+	}
+	flags := flag.NewFlagSet("stt-relay serve", flag.ContinueOnError)
+	flags.StringVar(&engine, "engine", "", "whisper or parakeet, needed if both are installed")
+	flags.StringVar(&path, "config", "", "config `file` to use (default ENGINE.json in the config dir)")
+	flags.Func("host", "`address` to listen on instead of the config's, 0.0.0.0 for all", notEmpty(&host))
+	flags.Func("port", "`port` to listen on instead of the config's", func(s string) (err error) {
+		if port, err = strconv.Atoi(s); err != nil || port < 1 || port > 65535 {
+			return errors.New("it must be a number from 1 to 65535")
+		}
+		return nil
+	})
+	flags.Func("token", "`token` that requests must carry, instead of $STT_RELAY_TOKEN or the config's;\n"+
+		"other users of this machine can see it in the process list", notEmpty(&token))
+	if code, done := parseFlags(flags, args, stderr); done {
+		return code
+	}
+	c, err := loadConfig(e, engine, path)
+	if err != nil {
+		return fail(stderr, err)
+	}
+	c.Host = cmp.Or(host, c.Host)
+	c.Port = cmp.Or(port, c.Port)
+	c.Token = cmp.Or(token, os.Getenv("STT_RELAY_TOKEN"), c.Token)
+	if err := serve(ctx, c, stderr); err != nil {
+		return fail(stderr, err)
+	}
+	return 0
+}
+
+const shutdownWait = 5 * time.Second // for the running requests to end
+
+// serve runs the API and its engine. It returns nil once ctx is cancelled, and
+// an error if it can't start or go on.
+func serve(ctx context.Context, c config.Config, stderr io.Writer) error {
+	logger := log.New(stderr, "stt-relay: ", log.LstdFlags)
+	// Before the engine, because loading the model for nothing takes a while.
+	// Whoever connects already waits until it's loaded.
+	ln, err := net.Listen("tcp", net.JoinHostPort(c.Host, strconv.Itoa(c.Port)))
+	if err != nil {
+		return err
+	}
+	defer ln.Close()
+	if c.Token == "" && !ln.Addr().(*net.TCPAddr).IP.IsLoopback() {
+		logger.Printf("no token is set: everyone who can reach %s can use this server", ln.Addr())
+	}
+
+	// ctx ends the start of the engine, but after that the requests are ended
+	// first, so they can still be answered.
+	engineCtx, stopEngine := context.WithCancel(context.WithoutCancel(ctx))
+	defer stopEngine()
+	detach := context.AfterFunc(ctx, stopEngine)
+	logger.Printf("starting %s with model %s", c.Engine, c.ModelName)
+	sup, err := server.NewSupervisor(engineCtx, c, stderr)
+	detach()
+	if ctx.Err() != nil && err != nil {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer sup.Close()
+
+	srv := server.New(c, version, sup)
+	srv.Log = logger
+	hs := &http.Server{Handler: srv.Handler(), ReadHeaderTimeout: 30 * time.Second, ErrorLog: logger}
+	serveErr := make(chan error, 1)
+	go func() { serveErr <- hs.Serve(ln) }()
+	logger.Printf("listening on %s, running on %s", ln.Addr(), cmp.Or(sup.GPU(), "the CPU"))
+
+	select {
+	case <-ctx.Done():
+		logger.Print("shutting down")
+	case err = <-serveErr:
+	case <-sup.Failed():
+		err = errors.New("the engine died and can't be started again")
+	}
+	// Stop accepting and drop idle connections. Busy ones aren't waited for yet.
+	shutdownHTTP(hs, 100*time.Millisecond)
+	if !srv.Shutdown(shutdownWait) {
+		logger.Printf("a request is still running after %v", shutdownWait)
+	}
+	// What's left are replies on their way.
+	shutdownHTTP(hs, time.Second)
+	hs.Close()
+	return err
+}
+
+func shutdownHTTP(hs *http.Server, wait time.Duration) {
+	ctx, cancel := context.WithTimeout(context.Background(), wait)
+	defer cancel()
+	hs.Shutdown(ctx)
 }

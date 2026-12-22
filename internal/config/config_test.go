@@ -190,12 +190,24 @@ func TestPick(t *testing.T) {
 		}
 	}
 
-	fails("", "stt-relay install")
+	usage := func(engine string, want bool) {
+		t.Helper()
+		_, err := Pick(dir, engine)
+		var u UsageError
+		if got := errors.As(err, &u); got != want {
+			t.Errorf("Pick(%q): %v is a UsageError: %t, want %t", engine, err, got, want)
+		}
+	}
+
+	fails("", "stt-relay install --engine NAME")
+	usage("", false)
 	fails("vosk", "vosk")
+	usage("vosk", true)
 	pick("parakeet", filepath.Join(dir, "parakeet.json"))
 	save("parakeet")
 	pick("", filepath.Join(dir, "parakeet.json"))
 	save("whisper")
 	fails("", "whisper", "parakeet", "--engine")
+	usage("", true)
 	pick("whisper", filepath.Join(dir, "whisper.json"))
 }

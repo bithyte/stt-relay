@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bithyte/stt-relay/internal/engine/enginetest"
 	"github.com/bithyte/stt-relay/internal/transcript"
 )
 
@@ -133,7 +134,7 @@ func TestLanguageDefault(t *testing.T) {
 		{"ro", "auto", "auto"},
 	} {
 		t.Run(tt.config+"+"+tt.input, func(t *testing.T) {
-			c, _ := fakeConfig(t, "healthy")
+			c, _ := enginetest.Config(t, "healthy")
 			c.Language = tt.config
 			p := start(t, t.Context(), c, io.Discard)
 			got, err := p.Transcribe(t.Context(), Input{Path: inputFile(t), Language: tt.input})
@@ -158,7 +159,7 @@ func TestUnknownLanguage(t *testing.T) {
 }
 
 func TestUnknownConfigLanguage(t *testing.T) {
-	c, tmp := fakeConfig(t, "healthy")
+	c, tmp := enginetest.Config(t, "healthy")
 	c.Language = "xx"
 	_, err := Start(t.Context(), c, io.Discard)
 	if err == nil || isInputError(err) || !strings.Contains(err.Error(), `"xx"`) {
@@ -322,7 +323,7 @@ func TestStrangeReply(t *testing.T) {
 }
 
 func TestEngineAndModelSet(t *testing.T) {
-	c, _ := fakeConfig(t, "loop")
+	c, _ := enginetest.Config(t, "loop")
 	c.ModelName = "large-v3"
 	p := start(t, t.Context(), c, io.Discard)
 	got := transcribe(t, p)
@@ -463,7 +464,7 @@ func TestCancelled(t *testing.T) {
 }
 
 func TestCrashMidRequest(t *testing.T) {
-	c, tmp := fakeConfig(t, "crash")
+	c, tmp := enginetest.Config(t, "crash")
 	p := start(t, t.Context(), c, io.Discard)
 	within(t, 20*time.Second, func() {
 		_, err := p.Transcribe(t.Context(), Input{Path: inputFile(t)})

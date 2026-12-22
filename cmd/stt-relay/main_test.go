@@ -9,14 +9,24 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
+	"mime/multipart"
+	"net"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/bithyte/stt-relay/internal/config"
+	"github.com/bithyte/stt-relay/internal/engine/enginetest"
 	"github.com/bithyte/stt-relay/internal/lock"
 )
+
+func TestMain(m *testing.M) { enginetest.Main(m) }
 
 func writeFile(t *testing.T, path string, body []byte) lock.Model {
 	t.Helper()
@@ -118,6 +128,17 @@ func TestExitCodes(t *testing.T) {
 		{name: "no lock file", args: "install --engine whisper --model small --engines-lock nope.lock", code: 1, want: "nope.lock"},
 		{name: "no data dir", args: "install --engine whisper --model small",
 			change: func(e *env) { e.dataDir = func() (string, error) { return "", errors.New("no home") } }, code: 1, want: "no home"},
+		{name: "serve help", args: "serve -h", code: 0, want: "-token"},
+		{name: "serve, stray argument", args: "serve x", code: 2, want: `"x"`},
+		{name: "serve, nothing installed", args: "serve", code: 1, want: "run `stt-relay install --engine NAME`"},
+		{name: "serve, engine not installed", args: "serve --engine whisper", code: 1, want: "run `stt-relay install --engine whisper`"},
+		{name: "serve, no such config", args: "serve --config nope.json", code: 1, want: "nope.json"},
+		{name: "serve, unknown engine", args: "serve --engine x", code: 2, want: "whisper, parakeet"},
+		{name: "serve, port not a number", args: "serve --port x", code: 2, want: "-port"},
+		{name: "serve, port 0", args: "serve --port 0", code: 2, want: "-port"},
+		{name: "serve, port too high", args: "serve --port 65536", code: 2, want: "-port"},
+		{name: "serve, empty host", args: "serve --host=", code: 2, want: "-host"},
+		{name: "serve, empty token", args: "serve --token=", code: 2, want: "-token"},
 		{name: "no config dir", args: "install --engine whisper --model small",
 			change: func(e *env) { e.configDir = func() (string, error) { return "", errors.New("no home") } }, code: 1, want: "no home"},
 	}
@@ -182,6 +203,249 @@ func TestInstallInterrupted(t *testing.T) {
 	cancel()
 	code, _, stderr := runTest(ctx, e, "install", "--engine", "whisper", "--model", "small")
 	if code != 1 || !strings.Contains(stderr, "canceled") {
+		t.Errorf("exit %d\n%s", code, stderr)
+	}
+}
+
+// serving is a running serve command.
+type serving struct {
+	url    string
+	stderr *enginetest.Log
+	stop   context.CancelFunc
+	exit   chan int
+}
+
+// startServe saves c as the whisper config and runs serve on a free port.
+func startServe(t *testing.T, c config.Config, args ...string) *serving {
+	t.Helper()
+	dir := t.TempDir()
+	if err := config.Save(config.Path(dir, "whisper"), c); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	port := freePort(t)
+	s := &serving{url: "http://127.0.0.1:" + port, stderr: enginetest.NewLog(), stop: cancel, exit: make(chan int, 1)}
+	e := env{configDir: func() (string, error) { return dir, nil }}
+	go func() {
+		s.exit <- run(ctx, append([]string{"serve", "--port", port}, args...), e, io.Discard, s.stderr)
+	}()
+	t.Cleanup(cancel)
+	return s
+}
+
+func freePort(t *testing.T) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	return strconv.Itoa(ln.Addr().(*net.TCPAddr).Port)
+}
+
+func (s *serving) wantExit(t *testing.T, want int) {
+	t.Helper()
+	select {
+	case code := <-s.exit:
+		if code != want {
+			t.Errorf("exit %d, want %d\n%s", code, want, s.stderr)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatalf("serve is still running\n%s", s.stderr)
+	}
+}
+
+// do sends a request once serve listens. The code is 0 if there's no answer.
+func (s *serving) do(t *testing.T, method, path, token string, upload bool) (int, string) {
+	t.Helper()
+	s.stderr.Wait(t, "listening on", 1)
+	var form bytes.Buffer
+	w := multipart.NewWriter(&form)
+	if upload {
+		part, _ := w.CreateFormFile("file", "a.wav")
+		part.Write([]byte("x"))
+	}
+	w.Close()
+	req, err := http.NewRequest(method, s.url+path, &form)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", w.FormDataContentType())
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return 0, err.Error()
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return 0, err.Error()
+	}
+	return resp.StatusCode, string(body)
+}
+
+func wantEmpty(t *testing.T, dir string) {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) > 0 {
+		t.Errorf("%v left in %s", entries, dir)
+	}
+}
+
+const transcriptions = "/v1/audio/transcriptions"
+
+func TestServe(t *testing.T) {
+	t.Setenv("STT_RELAY_TOKEN", "")
+	c, tmp := enginetest.Config(t, "healthy")
+	c.ModelName, c.Language = "small", "ro"
+	s := startServe(t, c)
+	if code, body := s.do(t, "GET", "/v1/info", "", false); code != 200 || !strings.Contains(body, `"version":"dev"`) ||
+		!strings.Contains(body, `"gpu_device":"Vulkan0"`) {
+		t.Errorf("info: %d %s", code, body)
+	}
+	if code, body := s.do(t, "POST", transcriptions, "", true); code != 200 || body != `{"text":"language ro"}` {
+		t.Errorf("transcription: %d %s", code, body)
+	}
+	s.stop()
+	s.wantExit(t, 0)
+	wantEmpty(t, tmp)
+	if strings.Contains(s.stderr.String(), "no token") {
+		t.Errorf("a warning about the token on loopback:\n%s", s.stderr)
+	}
+}
+
+func TestServeStoppedWhileTranscribing(t *testing.T) {
+	t.Setenv("STT_RELAY_TOKEN", "")
+	c, tmp := enginetest.Config(t, "hang")
+	s := startServe(t, c)
+	s.stderr.Wait(t, "listening on", 1)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if code, body := s.do(t, "POST", transcriptions, "", true); code != 503 {
+			t.Errorf("%d %s", code, body)
+		}
+	}()
+	s.stderr.Wait(t, "hanging", 1)
+	s.stop()
+	s.wantExit(t, 0)
+	<-done
+	wantEmpty(t, tmp)
+}
+
+func TestServeStoppedWhileLoading(t *testing.T) {
+	t.Setenv("STT_RELAY_TOKEN", "")
+	c, tmp := enginetest.Config(t, "loading")
+	s := startServe(t, c)
+	s.stderr.Wait(t, "Vulkan0", 1)
+	s.stop()
+	s.wantExit(t, 0)
+	wantEmpty(t, tmp)
+}
+
+func TestServeToken(t *testing.T) {
+	for _, tt := range []struct {
+		name, flag, env, want string
+	}{
+		{"flag", "from-flag", "from-env", "from-flag"},
+		{"environment", "", "from-env", "from-env"},
+		{"config", "", "", "from-config"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("STT_RELAY_TOKEN", tt.env)
+			c, _ := enginetest.Config(t, "healthy")
+			c.Token = "from-config"
+			var args []string
+			if tt.flag != "" {
+				args = []string{"--token", tt.flag}
+			}
+			s := startServe(t, c, args...)
+			for _, token := range []string{"from-flag", "from-env", "from-config"} {
+				want := 401
+				if token == tt.want {
+					want = 200
+				}
+				if code, _ := s.do(t, "GET", "/v1/info", token, false); code != want {
+					t.Errorf("%s: %d, want %d", token, code, want)
+				}
+			}
+			s.stop()
+			s.wantExit(t, 0)
+			if strings.Contains(s.stderr.String(), "from-") {
+				t.Errorf("a token is in the log:\n%s", s.stderr)
+			}
+		})
+	}
+}
+
+func TestServeWarnsWithoutToken(t *testing.T) {
+	t.Setenv("STT_RELAY_TOKEN", "")
+	for _, token := range []string{"", "secret"} {
+		c, _ := enginetest.Config(t, "healthy")
+		c.Token = token
+		s := startServe(t, c, "--host", "0.0.0.0")
+		s.do(t, "GET", "/health", "", false)
+		s.stop()
+		s.wantExit(t, 0)
+		if got := strings.Contains(s.stderr.String(), "no token"); got != (token == "") {
+			t.Errorf("token %q, warned: %t\n%s", token, got, s.stderr)
+		}
+	}
+}
+
+func TestServeEngineFails(t *testing.T) {
+	t.Setenv("STT_RELAY_TOKEN", "")
+	t.Run("at first", func(t *testing.T) {
+		c, tmp := enginetest.Config(t, "badflag")
+		s := startServe(t, c)
+		s.wantExit(t, 1)
+		if !strings.Contains(s.stderr.String(), "whisper-server exited before it was ready") {
+			t.Errorf("stderr:\n%s", s.stderr)
+		}
+		wantEmpty(t, tmp)
+	})
+	t.Run("later", func(t *testing.T) {
+		c, tmp := enginetest.Config(t, "crash")
+		s := startServe(t, c)
+		if code, body := s.do(t, "POST", transcriptions, "", true); code != 500 {
+			t.Errorf("the request that crashed it: %d %s", code, body)
+		}
+		enginetest.SetMode(t, "badflag")
+		// 503 if serve is quicker to shut down than to answer.
+		if code, body := s.do(t, "POST", transcriptions, "", true); code != 500 && code != 503 {
+			t.Errorf("the next: %d %s", code, body)
+		}
+		s.wantExit(t, 1)
+		wantEmpty(t, tmp)
+	})
+}
+
+func TestServePortTaken(t *testing.T) {
+	t.Setenv("STT_RELAY_TOKEN", "")
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	c, tmp := enginetest.Config(t, "healthy")
+	c.Port = ln.Addr().(*net.TCPAddr).Port
+	path := filepath.Join(t.TempDir(), "my.json")
+	if err := config.Save(path, c); err != nil {
+		t.Fatal(err)
+	}
+	code, _, stderr := runTest(context.Background(), env{}, "serve", "--config", path)
+	if code != 1 || !strings.Contains(stderr, strconv.Itoa(c.Port)) || strings.Contains(stderr, "Vulkan0") {
+		t.Errorf("exit %d\n%s", code, stderr) // Vulkan0 would mean that the engine was started first
+	}
+	wantEmpty(t, tmp)
+
+	code, _, stderr = runTest(context.Background(), env{}, "serve", "--config", path, "--engine", "parakeet")
+	if code != 2 || !strings.Contains(stderr, "is for whisper") {
 		t.Errorf("exit %d\n%s", code, stderr)
 	}
 }
