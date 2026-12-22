@@ -23,7 +23,8 @@ import (
 func TestMain(m *testing.M) {
 	if strings.TrimSuffix(filepath.Base(os.Args[0]), ".exe") == "ffmpeg" {
 		if mark := os.Getenv("STT_FFMPEG_RAN"); mark != "" {
-			os.WriteFile(mark, []byte(os.Args[0]), 0o644)
+			self, _ := os.Executable() // os.Args[0] may be a bare name
+			os.WriteFile(mark, []byte(self), 0o644)
 		}
 		if os.Getenv("STT_FFMPEG_BROKEN") != "" {
 			fmt.Fprintln(os.Stderr, "error while loading shared libraries: libavcodec.so")
@@ -160,6 +161,9 @@ func wantLines(t *testing.T, lines map[string]string, want map[string][2]string)
 func TestAllGood(t *testing.T) {
 	f := newFixture(t, "healthy")
 	lines, out := f.run(t, false, names...)
+	if strings.Contains(out, "wasn't verified") {
+		t.Errorf("engine_bin is inside engine_dir:\n%s", out)
+	}
 	wantLines(t, lines, map[string][2]string{
 		"engine files": {"ok", f.c.EngineDir},
 		"ffmpeg files": {"ok", f.c.FFmpegDir},
@@ -275,6 +279,22 @@ func TestBadEngineDir(t *testing.T) {
 	}
 }
 
+// wantRan checks that the last ffmpeg to run was the one in dir.
+func wantRan(t *testing.T, f *fixture, dir string) {
+	t.Helper()
+	ran, err := os.ReadFile(f.mark)
+	if err != nil {
+		t.Error(err)
+		return
+	}
+	// By file, since a temp dir can be reached by more than one path.
+	got, err1 := os.Stat(filepath.Dir(string(ran)))
+	want, err2 := os.Stat(dir)
+	if err1 != nil || err2 != nil || !os.SameFile(got, want) {
+		t.Errorf("ran %s, want the ffmpeg in %s (%v, %v)", ran, dir, err1, err2)
+	}
+}
+
 // A tampered ffmpeg isn't run, not even by the engine, which whisper-server
 // does when it starts.
 func TestBadFFmpegDir(t *testing.T) {
@@ -290,9 +310,76 @@ func TestBadFFmpegDir(t *testing.T) {
 		"gpu":          {"ok", ""},
 		"self-test":    {"FAIL", "not run"},
 	})
-	if ran, err := os.ReadFile(f.mark); err != nil || strings.HasPrefix(string(ran), f.c.FFmpegDir) {
-		t.Errorf("ran %q, error %v, want the other ffmpeg", ran, err)
+	wantRan(t, f, other)
+}
+
+// Taking ffmpeg_dir off the front of the PATH isn't enough if the user's PATH
+// has it too.
+func TestBadFFmpegDirOnPath(t *testing.T) {
+	for name, spell := range map[string]func(t *testing.T, dir string) string{
+		"as it is": func(t *testing.T, dir string) string { return dir + string(os.PathSeparator) },
+		"by a link": func(t *testing.T, dir string) string {
+			link := filepath.Join(t.TempDir(), "link")
+			if err := os.Symlink(dir, link); err != nil {
+				t.Skipf("can't make a symlink: %v", err)
+			}
+			return link
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t, "probe")
+			other, _ := installDir(t, "ffmpeg")
+			t.Setenv("PATH", spell(t, f.c.FFmpegDir)+string(os.PathListSeparator)+other)
+			write(t, filepath.Join(f.c.FFmpegDir, "lib"), []byte("other"))
+			lines, _ := f.run(t, true, names...)
+			wantLines(t, lines, map[string][2]string{"engine start": {"ok", ""}})
+			wantRan(t, f, other)
+		})
 	}
+}
+
+func TestBadFFmpegDirAndNoOther(t *testing.T) {
+	f := newFixture(t, "probe")
+	t.Setenv("PATH", f.c.FFmpegDir+string(os.PathListSeparator)+t.TempDir())
+	write(t, filepath.Join(f.c.FFmpegDir, "lib"), []byte("other"))
+	lines, _ := f.run(t, true, names...)
+	wantLines(t, lines, map[string][2]string{
+		"engine start": {"FAIL", "started without ffmpeg_dir, which failed its check"},
+		"gpu":          {"FAIL", "not run"},
+		"self-test":    {"FAIL", "not run"},
+	})
+	if ran, err := os.ReadFile(f.mark); err == nil {
+		t.Errorf("ran %s", ran)
+	}
+}
+
+func TestEngineBinElsewhere(t *testing.T) {
+	t.Run("outside engine_dir", func(t *testing.T) {
+		f := newFixture(t, "healthy")
+		_, f.c.EngineBin = installDir(t, "whisper-server")
+		lines, _ := f.run(t, false, names...)
+		wantLines(t, lines, map[string][2]string{
+			"engine files": {"ok", "engine_bin " + f.c.EngineBin + " is outside it and wasn't verified"},
+			"self-test":    {"ok", ""},
+		})
+	})
+	t.Run("not in the manifest", func(t *testing.T) {
+		f := newFixture(t, "healthy")
+		body, err := os.ReadFile(f.c.EngineBin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.c.EngineBin = filepath.Join(f.c.EngineDir, "sub", "mine"+exe)
+		if err := os.Mkdir(filepath.Dir(f.c.EngineBin), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		write(t, f.c.EngineBin, body)
+		lines, _ := f.run(t, true, names...)
+		wantLines(t, lines, map[string][2]string{
+			"engine files": {"FAIL", "isn't in its manifest"},
+			"engine start": {"FAIL", "not run"},
+		})
+	})
 }
 
 func TestSystemFFmpegDoesNotHideOurs(t *testing.T) {

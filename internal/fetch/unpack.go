@@ -149,31 +149,54 @@ func cleanName(name string) (string, error) {
 
 // Verify checks every file listed in dir's manifest.
 func Verify(dir string) error {
-	manifest := filepath.Join(dir, manifestName)
-	data, err := os.ReadFile(manifest)
+	entries, err := readManifest(dir)
 	if err != nil {
 		return err
 	}
-	if len(data) == 0 {
-		return fmt.Errorf("%s is empty", manifest)
-	}
-	for line := range strings.Lines(string(data)) {
-		want, name, ok := strings.Cut(strings.TrimSuffix(line, "\n"), "  ")
-		if !ok || len(want) != sha256Len {
-			return fmt.Errorf("%s: bad line %q", manifest, line)
-		}
-		name, err := cleanName(name)
-		if err != nil {
-			return fmt.Errorf("%s: %w", manifest, err)
-		}
-		file := filepath.Join(dir, filepath.FromSlash(name))
-		got, err := hashFile(file)
+	for _, e := range entries {
+		got, err := hashFile(e.path)
 		if err != nil {
 			return err
 		}
-		if got != want {
-			return &MismatchError{Path: file, Want: want, Got: got}
+		if got != e.sha256 {
+			return &MismatchError{Path: e.path, Want: e.sha256, Got: got}
 		}
 	}
 	return nil
+}
+
+// Files returns the paths of the files listed in dir's manifest.
+func Files(dir string) ([]string, error) {
+	entries, err := readManifest(dir)
+	var files []string
+	for _, e := range entries {
+		files = append(files, e.path)
+	}
+	return files, err
+}
+
+type manifestEntry struct{ sha256, path string }
+
+func readManifest(dir string) ([]manifestEntry, error) {
+	manifest := filepath.Join(dir, manifestName)
+	data, err := os.ReadFile(manifest)
+	if err != nil {
+		return nil, err
+	}
+	if len(data) == 0 {
+		return nil, fmt.Errorf("%s is empty", manifest)
+	}
+	var entries []manifestEntry
+	for line := range strings.Lines(string(data)) {
+		want, name, ok := strings.Cut(strings.TrimSuffix(line, "\n"), "  ")
+		if !ok || len(want) != sha256Len {
+			return nil, fmt.Errorf("%s: bad line %q", manifest, line)
+		}
+		name, err := cleanName(name)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", manifest, err)
+		}
+		entries = append(entries, manifestEntry{want, filepath.Join(dir, filepath.FromSlash(name))})
+	}
+	return entries, nil
 }

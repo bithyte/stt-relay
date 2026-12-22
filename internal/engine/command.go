@@ -4,7 +4,9 @@ package engine
 import (
 	"cmp"
 	"os"
+	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -86,6 +88,32 @@ func prependPath(env []string, dir string, foldCase bool) []string {
 	}
 	if !found {
 		out = append(out, "PATH="+dir)
+	}
+	return out
+}
+
+// dropFromPath returns env without the PATH entries that are one of dirs.
+func dropFromPath(env, dirs []string, foldCase bool) []string {
+	var drop []os.FileInfo
+	for _, dir := range dirs {
+		if fi, err := os.Stat(dir); err == nil {
+			drop = append(drop, fi)
+		}
+	}
+	if len(drop) == 0 {
+		return env
+	}
+	dropped := func(entry string) bool {
+		fi, err := os.Stat(cmp.Or(entry, ".")) // empty is the current directory
+		return err == nil && slices.ContainsFunc(drop, func(d os.FileInfo) bool { return os.SameFile(d, fi) })
+	}
+	out := slices.Clone(env)
+	for i, kv := range out {
+		key, value, _ := strings.Cut(kv, "=")
+		if key == "PATH" || foldCase && strings.EqualFold(key, "PATH") {
+			kept := slices.DeleteFunc(filepath.SplitList(value), dropped)
+			out[i] = key + "=" + strings.Join(kept, string(os.PathListSeparator))
+		}
 	}
 	return out
 }

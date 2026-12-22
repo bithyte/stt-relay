@@ -65,7 +65,10 @@ type Process struct {
 // tried right after it has exited, before Done closes, and log is told if that
 // fails. A caller that only cancels ctx should wait for Done before it exits,
 // or the temp dir may stay behind.
-func Start(ctx context.Context, c config.Config, log io.Writer) (*Process, error) {
+//
+// The dirs in notOnPath are taken off the engine's PATH, however it names
+// them, c's ffmpeg_dir included: whatever is in them isn't to be run by name.
+func Start(ctx context.Context, c config.Config, log io.Writer, notOnPath ...string) (*Process, error) {
 	language, ok := languageCode(cmp.Or(c.Language, "auto"))
 	if !ok {
 		return nil, fmt.Errorf("the config's language %q is unknown", c.Language)
@@ -87,7 +90,7 @@ func Start(ctx context.Context, c config.Config, log io.Writer) (*Process, error
 	runCtx, cancel := context.WithCancel(ctx)
 	args, env := Command(c, port, tmpDir)
 	cmd := exec.CommandContext(runCtx, c.EngineBin, args...)
-	cmd.Env = env
+	cmd.Env = dropFromPath(env, notOnPath, runtime.GOOS == "windows")
 	cmd.Stdout = out.w
 	cmd.Stderr = out.w
 	if runtime.GOOS != "windows" { // which has no SIGTERM, os/exec kills there

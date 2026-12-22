@@ -39,11 +39,11 @@ var errNotRun = errors.New("not run")
 func Run(ctx context.Context, c config.Config, models []lock.Model, out io.Writer) error {
 	r := &report{ctx: ctx, out: out}
 
-	engineErr := checkDir("engine_dir", c.EngineDir)
+	engineDetail, engineErr := c.EngineDir, checkDir("engine_dir", c.EngineDir)
 	if engineErr == nil {
-		engineErr = checkBinary(c)
+		engineDetail, engineErr = checkBinary(c)
 	}
-	r.check("engine files", c.EngineDir, engineErr)
+	r.check("engine files", engineDetail, engineErr)
 	ffmpegErr := checkDir("ffmpeg_dir", c.FFmpegDir)
 	r.check("ffmpeg files", c.FFmpegDir, ffmpegErr)
 
@@ -56,9 +56,6 @@ func Run(ctx context.Context, c config.Config, models []lock.Model, out io.Write
 
 	if ffmpegErr != nil {
 		r.check("ffmpeg", "", fmt.Errorf("%w, the ffmpeg files failed their check", errNotRun))
-		// The engine may run ffmpeg as it starts, so it isn't told where
-		// this one is.
-		c.FFmpegDir = ""
 	} else {
 		detail, err = checkFFmpeg(ctx, c)
 		r.check("ffmpeg", detail, err)
@@ -109,7 +106,12 @@ func (r *report) checkEngine(c config.Config, engineErr, ffmpegErr error) {
 	if engineErr != nil {
 		err = fmt.Errorf("%w, the engine files failed their check", errNotRun)
 	} else {
-		p, err = engine.Start(r.ctx, c, output)
+		var notOnPath []string
+		if ffmpegErr != nil {
+			// The engine may run ffmpeg as it starts.
+			notOnPath = []string{c.FFmpegDir}
+		}
+		p, err = engine.Start(r.ctx, c, output, notOnPath...)
 	}
 	if err != nil {
 		if ffmpegErr != nil && engineErr == nil {
@@ -161,11 +163,54 @@ func checkDir(key, dir string) error {
 	return nil
 }
 
-func checkBinary(c config.Config) error {
-	if _, err := os.Stat(c.EngineBin); err != nil {
-		return fmt.Errorf("the engine binary: %w; remove %s and run install again", err, c.EngineDir)
+// checkBinary checks that engine_bin, which is what gets run, is one of the
+// files that engine_dir's check covered. One outside that dir is the user's own
+// build, which detail says.
+func checkBinary(c config.Config) (detail string, err error) {
+	bin, err := os.Stat(c.EngineBin)
+	if err != nil {
+		return "", fmt.Errorf("the engine binary: %w; remove %s and run install again", err, c.EngineDir)
 	}
-	return nil
+	files, err := fetch.Files(c.EngineDir)
+	if err != nil {
+		return "", err
+	}
+	for _, file := range files {
+		if fi, err := os.Stat(file); err == nil && os.SameFile(fi, bin) {
+			return c.EngineDir, nil
+		}
+	}
+	inside, err := isInside(c.EngineBin, c.EngineDir)
+	if err != nil {
+		return "", err
+	}
+	if inside {
+		return "", fmt.Errorf("engine_bin %s is in %s but isn't in its manifest; remove the dir and run install again",
+			c.EngineBin, c.EngineDir)
+	}
+	return fmt.Sprintf("%s; engine_bin %s is outside it and wasn't verified", c.EngineDir, c.EngineBin), nil
+}
+
+// isInside reports whether path is somewhere below dir, by whatever names the
+// two are reached.
+func isInside(path, dir string) (bool, error) {
+	want, err := os.Stat(dir)
+	if err != nil {
+		return false, err
+	}
+	if path, err = filepath.Abs(path); err != nil {
+		return false, err
+	}
+	for {
+		parent := filepath.Dir(path)
+		if parent == path {
+			return false, nil
+		}
+		path = parent
+		if fi, err := os.Stat(path); err == nil && os.SameFile(fi, want) {
+			return true, nil
+		}
+	}
 }
 
 // checkModel checks the model file at path, which the config calls key. One
