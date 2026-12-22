@@ -298,10 +298,20 @@ func startServe(t *testing.T, c config.Config, args ...string) *serving {
 	ctx, cancel := context.WithCancel(context.Background())
 	port := freePort(t)
 	s := &serving{url: "http://127.0.0.1:" + port, stderr: enginetest.NewLog(), stop: cancel, exit: make(chan int, 1)}
+	gone := make(chan struct{})
 	go func() {
+		defer close(gone)
 		s.exit <- run(ctx, append([]string{"serve", "--port", port}, args...), e, io.Discard, s.stderr)
 	}()
-	t.Cleanup(cancel)
+	t.Cleanup(func() {
+		cancel()
+		// Or the engine may outlive the test binary, which Windows can't delete then.
+		select {
+		case <-gone:
+		case <-time.After(20 * time.Second):
+			t.Error("serve is still running")
+		}
+	})
 	return s
 }
 
