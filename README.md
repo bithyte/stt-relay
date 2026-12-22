@@ -301,3 +301,7 @@ make integration ENGINE=whisper RO_CLIP=clip.wav
 
 `RO_CLIP` is a recording in Romanian that you supply, for the test that whisper doesn't translate it. Without it that
 test is skipped.
+
+## License
+
+MIT, see [LICENSE](LICENSE). The engines and ffmpeg keep their own licenses, which are in their archives.
