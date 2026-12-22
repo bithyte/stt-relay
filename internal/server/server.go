@@ -27,6 +27,10 @@ import (
 
 const route = "/v1/audio/transcriptions"
 
+// headerWarnings is how many warnings go in the header. Clients and proxies
+// refuse a reply whose headers are too long.
+const headerWarnings = 20
+
 // Runner transcribes files. *Supervisor is one.
 type Runner interface {
 	// Transcribe returns an engine.InputError if the file is to blame, and
@@ -281,7 +285,7 @@ func (s *Server) transcribe(w http.ResponseWriter, r *http.Request) *reply {
 		up.size, res.Duration, took, transcript.CountWords(res.Text), len(res.Warnings))
 	rep = &reply{status: http.StatusOK, contentType: contentType, body: body}
 	if len(res.Warnings) > 0 {
-		rep.header = http.Header{"X-Stt-Relay-Warnings": {asciiJSON(res.Warnings)}}
+		rep.header = http.Header{"X-Stt-Relay-Warnings": {asciiJSON(res.Warnings[:min(len(res.Warnings), headerWarnings)])}}
 	}
 	return rep
 }

@@ -348,6 +348,28 @@ func TestWarnings(t *testing.T) {
 	}
 }
 
+func TestManyWarnings(t *testing.T) {
+	e := newEnv(t, testConfig())
+	var warnings []string
+	for i := range headerWarnings + 5 {
+		warnings = append(warnings, fmt.Sprintf("warning %d", i))
+	}
+	e.runner.script = func(context.Context) (transcript.Transcript, error) {
+		tr := sample()
+		tr.Warnings = warnings
+		return tr, nil
+	}
+	_, hdr, body := postParts(t, e, field("response_format", "verbose_json"), smallFile)
+	var header []string
+	if err := json.Unmarshal([]byte(hdr.Get("X-Stt-Relay-Warnings")), &header); err != nil || !reflect.DeepEqual(header, warnings[:headerWarnings]) {
+		t.Errorf("header %q, %v", header, err)
+	}
+	var v struct{ Warnings []string }
+	if err := json.Unmarshal([]byte(body), &v); err != nil || !reflect.DeepEqual(v.Warnings, warnings) {
+		t.Errorf("body %q, %v", v.Warnings, err)
+	}
+}
+
 func TestRunnerErrors(t *testing.T) {
 	e := newEnv(t, testConfig())
 	fail := func(err error) (int, string) {
