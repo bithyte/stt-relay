@@ -14,6 +14,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -152,6 +153,10 @@ func serve(t *testing.T) string {
 			}
 		}
 		close(ready)
+		if err := lines.Err(); err != nil { // such as a line that's too long
+			fmt.Fprintln(&log, "reading serve's output:", err)
+			io.Copy(&log, stderr) // or serve would block at its next line
+		}
 	}()
 	t.Cleanup(func() {
 		cmd.Process.Signal(syscall.SIGTERM)
@@ -221,8 +226,8 @@ func TestRomanian(t *testing.T) {
 	if engineName != "whisper" {
 		t.Skip("only whisper translates when it isn't told the language")
 	}
-	if _, err := os.Stat(roPath); err != nil {
-		t.Skipf("no clip in STT_RELAY_RO: %v", err)
+	if roPath == "" {
+		t.Skip("STT_RELAY_RO is not set")
 	}
 	tr := mustTranscribe(t, roPath, "--engine", engineName)
 	if !strings.ContainsAny(tr.Text, "ășț") || tr.Language != "ro" {
