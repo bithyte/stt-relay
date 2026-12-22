@@ -45,6 +45,9 @@ func Main(m *testing.M) {
 	case mode != "":
 		os.Exit(fakeEngine(mode, os.Args[1:]))
 	}
+	if os.Getenv("GORACE") == "" {
+		os.Setenv("GORACE", "atexit_sleep_ms=0") // with -race each child would take a second to exit
+	}
 	var err error
 	if ffmpegDir, err = makeFFmpeg(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
