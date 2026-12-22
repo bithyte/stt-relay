@@ -2,6 +2,7 @@
 package engine
 
 import (
+	"cmp"
 	"os"
 	"runtime"
 	"strconv"
@@ -23,10 +24,9 @@ func Command(c config.Config, port int, tmpDir string) (args, env []string) {
 }
 
 func whisperArgs(c config.Config, tmpDir string) []string {
-	language := c.Language
-	if language == "" {
-		language = "auto" // the engine's default is en, which translates
-	}
+	// The engine's default is en, which translates. An unknown language is
+	// passed on, for the engine to refuse.
+	language, _ := languageCode(cmp.Or(c.Language, "auto"))
 	args := []string{
 		"-m", c.Model,
 		"-t", strconv.Itoa(c.Threads),

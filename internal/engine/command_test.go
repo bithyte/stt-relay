@@ -35,6 +35,8 @@ func TestCommand(t *testing.T) {
 			whisperBase + " -l auto --vad -vm /m/vad.bin -ng"},
 		{"whisper in Romanian", whisper, func(c *config.Config) { c.Language = "ro" },
 			whisperBase + " -l ro --vad -vm /m/vad.bin -dev 0"},
+		{"whisper, language by name", whisper, func(c *config.Config) { c.Language = "Romanian" },
+			whisperBase + " -l ro --vad -vm /m/vad.bin -dev 0"},
 		{"whisper, own values", whisper, func(c *config.Config) {
 			c.GPUDevice = 2
 			c.Whisper = config.Whisper{MaxContext: -1, BeamSize: 3}

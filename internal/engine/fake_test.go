@@ -52,15 +52,11 @@ func fakeEngine(mode string, args []string) int {
 		}
 		return 0
 	case "leavechild": // exits, but its child still has the output open
-		cmd := exec.Command(os.Args[0])
-		cmd.Env = append(os.Environ(), "STT_FAKE_ENGINE=leftover")
-		cmd.Stderr = os.Stderr
-		if err := cmd.Start(); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			return 1
-		}
+		startLeftover()
 		fmt.Fprintln(os.Stderr, "error: left a child")
 		return 1
+	case "keepchild": // runs, with a child that has the output open too
+		startLeftover()
 	case "leftover": // lives until nobody reads its output
 		for {
 			if _, err := fmt.Fprintln(os.Stderr, "still here"); err != nil {
@@ -83,6 +79,19 @@ func fakeEngine(mode string, args []string) int {
 	mux.HandleFunc("/polls", func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, polls.Load()) })
 	mux.HandleFunc("/path", func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, os.Getenv("PATH")) })
 	mux.HandleFunc("/crash", func(w http.ResponseWriter, r *http.Request) { os.Exit(3) })
+	mux.HandleFunc("/inference", func(w http.ResponseWriter, r *http.Request) {
+		language := r.FormValue("language") // reads all of the request
+		text, n := "language "+language, 1
+		switch mode {
+		case "crash":
+			os.Exit(3)
+		case "loop":
+			text, n = "again", 10
+		}
+		segment := fmt.Sprintf(`{"id":0,"text":" %s","start":0,"end":1}`, text)
+		fmt.Fprintf(w, `{"task":"transcribe","language":"english","duration":10,"segments":[%s]}`,
+			strings.TrimSuffix(strings.Repeat(segment+",", n), ","))
+	})
 	mux.HandleFunc("/flood", func(w http.ResponseWriter, r *http.Request) { io.WriteString(os.Stdout, floodText()) })
 
 	ln, err := net.Listen("tcp", addr)
@@ -95,6 +104,17 @@ func fakeEngine(mode string, args []string) int {
 	fmt.Fprintf(os.Stderr, "%s\n%sunfinished", addr, whisperLog)
 	fmt.Fprintln(os.Stderr, http.Serve(ln, mux))
 	return 1
+}
+
+// startLeftover starts a child that outlives this process.
+func startLeftover() {
+	cmd := exec.Command(os.Args[0])
+	cmd.Env = append(os.Environ(), "STT_FAKE_ENGINE=leftover")
+	cmd.Stderr = os.Stderr
+	if err := cmd.Start(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 }
 
 // floodText is more than a pipe holds, and its last line doesn't end either.

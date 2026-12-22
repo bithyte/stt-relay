@@ -195,6 +195,59 @@ func TestStopKills(t *testing.T) {
 	wantEmpty(t, tmp)
 }
 
+// lockedLog can be read while the engine still writes to it.
+type lockedLog struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (l *lockedLog) Write(b []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buf.Write(b)
+}
+
+func (l *lockedLog) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buf.String()
+}
+
+func TestStopLeftoverChild(t *testing.T) {
+	c, tmp := fakeConfig(t, "keepchild")
+	log := &lockedLog{}
+	p := start(t, t.Context(), c, log)
+	for deadline := time.Now().Add(20 * time.Second); !strings.Contains(log.String(), "still here"); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the engine's child doesn't run")
+		}
+	}
+	// From here on that child writes until its output is closed.
+	within(t, 20*time.Second, p.Stop)
+	wantEmpty(t, tmp)
+}
+
+// On Windows, say, an ffmpeg that outlives the engine keeps its files.
+func TestTmpDirStays(t *testing.T) {
+	c, tmp := fakeConfig(t, "healthy")
+	fail := errors.New("still in use")
+	old := removeAll
+	defer func() { removeAll = old }()
+	removeAll = func(dir string) error { return fail }
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var log bytes.Buffer
+	p := start(t, ctx, c, &log)
+	cancel()
+	waitDone(t, p)
+	if got := log.String(); !strings.Contains(got, fail.Error()) || !strings.Contains(got, p.tmpDir) {
+		t.Errorf("the log doesn't say that %s stays: %.300q", p.tmpDir, got)
+	}
+	removeAll = old
+	p.Stop() // tries again
+	wantEmpty(t, tmp)
+}
+
 func TestStartExitZero(t *testing.T) {
 	c, tmp := fakeConfig(t, "badflag")
 	_, err := Start(t.Context(), c, io.Discard)

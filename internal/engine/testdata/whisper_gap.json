@@ -1,0 +1,51 @@
+{
+  "task": "transcribe",
+  "language": "romanian",
+  "duration": 58.2400016784668,
+  "text": " Bună ziua.\n O componentă importantă, apoi pauză. Continuăm lecția.\n",
+  "segments": [
+    {
+      "id": 0,
+      "text": " Bună ziua.",
+      "start": 0.32,
+      "end": 1.5,
+      "tokens": [363, 409, 1445, 4398, 13],
+      "words": [
+        {"word": " Bun", "start": 0.32, "end": 0.6, "t_dtw": -1, "probability": 0.98},
+        {"word": "ă", "start": 0.6, "end": 0.71, "t_dtw": -1, "probability": 0.99},
+        {"word": " ziua", "start": 0.8, "end": 1.4, "t_dtw": -1, "probability": 0.97},
+        {"word": ".", "start": 1.4, "end": 1.5, "t_dtw": -1, "probability": 0.9}
+      ],
+      "temperature": 0.0,
+      "avg_logprob": -0.21,
+      "no_speech_prob": 0.01
+    },
+    {
+      "id": 1,
+      "text": " O componentă importantă, apoi pauză. Continuăm lecția.",
+      "start": 28.18,
+      "end": 58.24,
+      "tokens": [422, 6542, 1445, 1021, 1445, 11, 1882, 72, 2502, 2394, 1445, 13, 14674, 84, 1445, 76, 476, 66, 19265, 13],
+      "words": [
+        {"word": " O", "start": 28.18, "end": 28.3, "t_dtw": -1, "probability": 0.95},
+        {"word": " component", "start": 28.3, "end": 28.8, "t_dtw": -1, "probability": 0.95},
+        {"word": "ă", "start": 28.8, "end": 28.9, "t_dtw": -1, "probability": 0.99},
+        {"word": " important", "start": 28.95, "end": 29.3, "t_dtw": -1, "probability": 0.98},
+        {"word": "ă", "start": 29.3, "end": 29.4, "t_dtw": -1, "probability": 0.99},
+        {"word": ",", "start": 29.4, "end": 29.5, "t_dtw": -1, "probability": 0.8},
+        {"word": " apoi", "start": 29.5, "end": 29.8, "t_dtw": -1, "probability": 0.97},
+        {"word": " pauz", "start": 29.8, "end": 30.1, "t_dtw": -1, "probability": 0.96},
+        {"word": "ă", "start": 30.1, "end": 30.2, "t_dtw": -1, "probability": 0.99},
+        {"word": ".", "start": 30.2, "end": 30.3, "t_dtw": -1, "probability": 0.9},
+        {"word": " Continu", "start": 51.1, "end": 51.6, "t_dtw": -1, "probability": 0.94},
+        {"word": "ăm", "start": 51.6, "end": 51.9, "t_dtw": -1, "probability": 0.99},
+        {"word": " lec", "start": 53.7, "end": 54.0, "t_dtw": -1, "probability": 0.98},
+        {"word": "ția", "start": 54.0, "end": 58.1, "t_dtw": -1, "probability": 0.99},
+        {"word": ".", "start": 58.1, "end": 58.24, "t_dtw": -1, "probability": 0.9}
+      ],
+      "temperature": 0.0,
+      "avg_logprob": -0.24,
+      "no_speech_prob": 0.02
+    }
+  ]
+}

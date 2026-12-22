@@ -3,6 +3,7 @@ package engine
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -28,6 +29,9 @@ const (
 // stopGrace is how long the engine gets to exit after SIGTERM. Tests shorten it.
 var stopGrace = 10 * time.Second
 
+// removeAll removes temp dirs. Tests make it fail.
+var removeAll = os.RemoveAll
+
 var errExited = errors.New("the engine exited")
 
 // healthClient keeps no connections open: whisper-server waits for idle ones
@@ -44,17 +48,28 @@ type Process struct {
 	tmpDir string
 	cancel context.CancelFunc // makes os/exec stop the child
 	done   chan struct{}
+	state  *os.ProcessState // how the child ended; read it after done
+
+	engine   string
+	model    string
+	language string // a code or auto, for requests that don't name one
 }
 
 // Start runs c's engine and returns once it answers /health, which takes as
-// long as loading the model does. All the engine prints goes to log, from one
-// goroutine, which is finished when Done closes.
+// long as loading the model does. All the engine prints goes to log, with one
+// Write at a time and none after Done closes. log must not block: the engine
+// would stop at its next output, and Stop would wait too.
 //
 // The engine lives until Stop is called, ctx is cancelled (also after Start
-// has returned) or it exits by itself. In each case its temp dir is removed
-// right after it has exited, before Done closes. A caller that only cancels
-// ctx should wait for Done before it exits, or the temp dir may stay behind.
+// has returned) or it exits by itself. In each case removing its temp dir is
+// tried right after it has exited, before Done closes, and log is told if that
+// fails. A caller that only cancels ctx should wait for Done before it exits,
+// or the temp dir may stay behind.
 func Start(ctx context.Context, c config.Config, log io.Writer) (*Process, error) {
+	language, ok := languageCode(cmp.Or(c.Language, "auto"))
+	if !ok {
+		return nil, fmt.Errorf("the config's language %q is unknown", c.Language)
+	}
 	port, err := freePort()
 	if err != nil {
 		return nil, err
@@ -65,7 +80,7 @@ func Start(ctx context.Context, c config.Config, log io.Writer) (*Process, error
 	}
 	out, err := newOutput()
 	if err != nil {
-		os.RemoveAll(tmpDir)
+		removeTmp(tmpDir, log)
 		return nil, err
 	}
 
@@ -83,22 +98,26 @@ func Start(ctx context.Context, c config.Config, log io.Writer) (*Process, error
 		cancel()
 		out.r.Close()
 		out.w.Close()
-		os.RemoveAll(tmpDir)
+		removeTmp(tmpDir, log)
 		return nil, err
 	}
 
 	p := &Process{
-		url:    fmt.Sprintf("http://127.0.0.1:%d", port),
-		tmpDir: tmpDir,
-		cancel: cancel,
-		done:   make(chan struct{}),
+		url:      fmt.Sprintf("http://127.0.0.1:%d", port),
+		tmpDir:   tmpDir,
+		cancel:   cancel,
+		done:     make(chan struct{}),
+		engine:   c.Engine,
+		model:    c.ModelName,
+		language: language,
 	}
 	go out.copyTo(log)
 	go func() {
 		cmd.Wait() // how it went is in cmd.ProcessState
+		p.state = cmd.ProcessState
 		cancel()
-		out.finish()
-		os.RemoveAll(tmpDir)
+		out.finish() // the last write to log but for removeTmp's
+		removeTmp(tmpDir, log)
 		close(p.done)
 	}()
 
@@ -119,9 +138,16 @@ func Start(ctx context.Context, c config.Config, log io.Writer) (*Process, error
 	}
 	if errors.Is(err, errExited) {
 		err = fmt.Errorf("%s-server exited before it was ready (%v), its last output:\n%s",
-			c.Engine, cmd.ProcessState, tail(string(out.startup)))
+			c.Engine, p.state, tail(string(out.startup)))
 	}
 	return nil, err
+}
+
+// removeTmp removes an engine's temp dir, or says in log that it's still there.
+func removeTmp(dir string, log io.Writer) {
+	if err := removeAll(dir); err != nil {
+		fmt.Fprintf(log, "stt-relay: can't remove the temp dir %s: %v\n", dir, err)
+	}
 }
 
 // tail returns the last lines of a log, and any error lines before them:
@@ -205,21 +231,24 @@ func (p *Process) URL() string { return p.url }
 // GPU is the device the engine runs on, such as Vulkan0, or "" for the CPU.
 func (p *Process) GPU() string { return p.gpu }
 
-// Done is closed once the engine has exited, for whatever reason, and its temp
-// dir is gone.
+// Done is closed once the engine has exited, for whatever reason, and removing
+// its temp dir was tried.
 func (p *Process) Done() <-chan struct{} { return p.done }
 
 // Stop ends the engine, by force if it takes longer than 10 s, and returns
-// when it has exited and its temp dir is removed. It may be called more than
-// once and from several goroutines.
+// when Done is closed. If the temp dir is still there, it tries once more to
+// remove it. It may be called more than once and from several goroutines.
 func (p *Process) Stop() {
 	p.cancel()
 	<-p.done
-	// Again, in case an ffmpeg that outlived the engine was in the way.
-	os.RemoveAll(p.tmpDir)
+	// An ffmpeg that outlived the engine may have been in the way. If it still
+	// is, the log has the first failure already.
+	removeAll(p.tmpDir)
 }
 
-// CleanTmp empties the temp dir. The engine can leave uploads there.
+// CleanTmp empties the temp dir. The engine can leave uploads there. Call it
+// only between requests, as Transcribe does: it would take the running one's
+// file away.
 func (p *Process) CleanTmp() {
 	entries, _ := os.ReadDir(p.tmpDir) // it's gone if the engine is
 	for _, e := range entries {
