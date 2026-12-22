@@ -139,6 +139,22 @@ func TestExitCodes(t *testing.T) {
 		{name: "serve, port too high", args: "serve --port 65536", code: 2, want: "-port"},
 		{name: "serve, empty host", args: "serve --host=", code: 2, want: "-host"},
 		{name: "serve, empty token", args: "serve --token=", code: 2, want: "-token"},
+		{name: "transcribe help", args: "transcribe -h", code: 0, want: "FILE..."},
+		{name: "transcribe, no files", args: "transcribe", code: 2, want: "no files"},
+		{name: "transcribe, unknown flag", args: "transcribe x.mp3 --frob", code: 2, want: "frob"},
+		{name: "transcribe, nothing installed", args: "transcribe x.mp3", code: 1, want: "run `stt-relay install --engine NAME`"},
+		{name: "transcribe, unknown engine", args: "transcribe --engine x x.mp3", code: 2, want: "whisper, parakeet"},
+		{name: "transcribe, unknown format", args: "transcribe --format srt,doc x.mp3", code: 2, want: `"doc"`},
+		{name: "transcribe, empty format", args: "transcribe --format json, x.mp3", code: 2, want: "json, srt and txt"},
+		{name: "transcribe, empty out", args: "transcribe --out= x.mp3", code: 2, want: "-out"},
+		{name: "transcribe, same outputs", args: "transcribe a/x.mp4 b/x.mp4 --out dir", code: 2, want: "a/x.mp4 and b/x.mp4"},
+		{name: "transcribe, unknown language", args: "transcribe --language klingon x.mp3", code: 2, want: `"klingon"`},
+		{name: "transcribe, model without server", args: "transcribe --model small x.mp3", code: 2, want: "--model"},
+		{name: "transcribe, token without server", args: "transcribe --token hunter2 x.mp3", code: 2, want: "--token"},
+		{name: "transcribe, engine with server", args: "transcribe --server http://h --engine whisper x.mp3", code: 2, want: "--engine"},
+		{name: "transcribe, config with server", args: "transcribe --server http://h --config c.json x.mp3", code: 2, want: "--config"},
+		{name: "transcribe, empty server", args: "transcribe --server= x.mp3", code: 2, want: "-server"},
+		{name: "transcribe, bad server", args: "transcribe --server h:1 x.mp3", code: 2, want: "http://"},
 		{name: "no config dir", args: "install --engine whisper --model small",
 			change: func(e *env) { e.configDir = func() (string, error) { return "", errors.New("no home") } }, code: 1, want: "no home"},
 	}
@@ -207,6 +223,16 @@ func TestInstallInterrupted(t *testing.T) {
 	}
 }
 
+// installed is a machine whose only engine is whisper, with c as its config.
+func installed(t *testing.T, c config.Config) env {
+	t.Helper()
+	dir := t.TempDir()
+	if err := config.Save(config.Path(dir, "whisper"), c); err != nil {
+		t.Fatal(err)
+	}
+	return env{configDir: func() (string, error) { return dir, nil }}
+}
+
 // serving is a running serve command.
 type serving struct {
 	url    string
@@ -218,14 +244,10 @@ type serving struct {
 // startServe saves c as the whisper config and runs serve on a free port.
 func startServe(t *testing.T, c config.Config, args ...string) *serving {
 	t.Helper()
-	dir := t.TempDir()
-	if err := config.Save(config.Path(dir, "whisper"), c); err != nil {
-		t.Fatal(err)
-	}
+	e := installed(t, c)
 	ctx, cancel := context.WithCancel(context.Background())
 	port := freePort(t)
 	s := &serving{url: "http://127.0.0.1:" + port, stderr: enginetest.NewLog(), stop: cancel, exit: make(chan int, 1)}
-	e := env{configDir: func() (string, error) { return dir, nil }}
 	go func() {
 		s.exit <- run(ctx, append([]string{"serve", "--port", port}, args...), e, io.Discard, s.stderr)
 	}()
@@ -447,5 +469,153 @@ func TestServePortTaken(t *testing.T) {
 	code, _, stderr = runTest(context.Background(), env{}, "serve", "--config", path, "--engine", "parakeet")
 	if code != 2 || !strings.Contains(stderr, "is for whisper") {
 		t.Errorf("exit %d\n%s", code, stderr)
+	}
+}
+
+// recordings creates files to transcribe in a new dir.
+func recordings(t *testing.T, names ...string) (dir string, paths []string) {
+	t.Helper()
+	dir = t.TempDir()
+	for _, name := range names {
+		paths = append(paths, filepath.Join(dir, name))
+		writeFile(t, filepath.Join(dir, name), []byte("x"))
+	}
+	return dir, paths
+}
+
+func wantText(t *testing.T, path, want string) {
+	t.Helper()
+	if got, err := os.ReadFile(path); err != nil || string(got) != want {
+		t.Errorf("%s: %q, error %v", path, got, err)
+	}
+}
+
+func TestTranscribe(t *testing.T) {
+	t.Setenv("STT_RELAY_TOKEN", "unused")
+	c, tmp := enginetest.Config(t, "healthy")
+	c.ModelName, c.Language = "small", "de"
+	e := installed(t, c)
+	dir, files := recordings(t, "a.mp3", "-b.mp3")
+	t.Chdir(dir)
+	const out = "out"
+	// Flags may follow the files, but not after --.
+	code, _, stderr := runTest(t.Context(), e, "transcribe", "--language", "Romanian", files[0], "--out", out, "--format", "txt, srt", "--", "-b.mp3")
+	if code != 0 {
+		t.Fatalf("exit %d\n%s", code, stderr)
+	}
+	wantText(t, filepath.Join(out, "a.txt"), "language ro\n")
+	wantText(t, filepath.Join(out, "-b.txt"), "language ro\n")
+	if strings.Contains(stderr, "compute buffer") || !strings.Contains(stderr, "2 transcribed") {
+		t.Errorf("stderr:\n%s", stderr)
+	}
+	wantEmpty(t, tmp)
+
+	// All is done, so the engine isn't needed.
+	enginetest.SetMode(t, "badflag")
+	if code, _, stderr := runTest(t.Context(), e, "transcribe", "--out", out, "--format", "txt", files[0]); code != 0 {
+		t.Errorf("exit %d\n%s", code, stderr)
+	}
+}
+
+func TestTranscribeWarnings(t *testing.T) {
+	c, _ := enginetest.Config(t, "loop")
+	e := installed(t, c)
+	_, files := recordings(t, "a.mp3")
+	if code, _, stderr := runTest(t.Context(), e, "transcribe", files[0]); code != 1 || strings.Count(stderr, "suspected loop") != 1 {
+		t.Errorf("exit %d\n%s", code, stderr)
+	}
+	if code, _, stderr := runTest(t.Context(), e, "transcribe", "--force", "--allow-warnings", files[0]); code != 0 {
+		t.Errorf("exit %d\n%s", code, stderr)
+	}
+}
+
+// The engine's output is shown when something went wrong, once.
+func TestTranscribeEngineFails(t *testing.T) {
+	for _, tt := range []struct{ mode, want string }{
+		{"badflag", "unknown argument: --nope"},
+		{"crash", "no GPU found"},
+	} {
+		c, tmp := enginetest.Config(t, tt.mode)
+		dir, files := recordings(t, "a.mp3")
+		code, _, stderr := runTest(t.Context(), installed(t, c), "transcribe", files[0])
+		if code != 1 || strings.Count(stderr, tt.want) != 1 || !strings.Contains(stderr, "1 failed: "+files[0]) {
+			t.Errorf("%s: exit %d\n%s", tt.mode, code, stderr)
+		}
+		if n := strings.Count(stderr, "\n"); n > 40 {
+			t.Errorf("%s: %d lines", tt.mode, n)
+		}
+		wantEmpty(t, tmp)
+		if entries, _ := os.ReadDir(dir); len(entries) != 1 {
+			t.Errorf("%s: %v", tt.mode, entries)
+		}
+	}
+}
+
+// The same for an engine that dies and doesn't start again.
+func TestTranscribeEngineGone(t *testing.T) {
+	c, tmp := enginetest.Config(t, "crash")
+	_, files := recordings(t, "a.mp3", "b.mp3", "c.mp3")
+	stderr := enginetest.NewLog()
+	stderr.Hook = func(line string) {
+		if strings.HasPrefix(line, "running on") {
+			os.Setenv("STT_FAKE_ENGINE", "badflag")
+		}
+	}
+	code := run(t.Context(), append([]string{"transcribe"}, files...), installed(t, c), io.Discard, stderr)
+	if code != 1 || strings.Count(stderr.String(), "usage 25") != 1 || !strings.Contains(stderr.String(), "3 failed") {
+		t.Errorf("exit %d\n%s", code, stderr)
+	}
+	wantEmpty(t, tmp)
+}
+
+func TestTranscribeInterrupted(t *testing.T) {
+	c, tmp := enginetest.Config(t, "hang")
+	dir, files := recordings(t, "a.mp3", "b.mp3")
+	ctx, cancel := context.WithCancel(t.Context())
+	stderr := enginetest.NewLog()
+	exit := make(chan int, 1)
+	e := installed(t, c)
+	go func() { exit <- run(ctx, append([]string{"transcribe"}, files...), e, io.Discard, stderr) }()
+	stderr.Wait(t, "transcribing", 1)
+	cancel()
+	if code := <-exit; code != 1 || !strings.Contains(stderr.String(), "2 not done") {
+		t.Errorf("exit %d\n%s", code, stderr)
+	}
+	wantEmpty(t, tmp)
+	if entries, _ := os.ReadDir(dir); len(entries) != 2 {
+		t.Errorf("left behind: %v", entries)
+	}
+}
+
+func TestTranscribeRemote(t *testing.T) {
+	t.Setenv("STT_RELAY_TOKEN", "")
+	c, _ := enginetest.Config(t, "healthy")
+	c.Token = "right-token"
+	s := startServe(t, c)
+	s.do(t, "GET", "/health", "", false)
+	for _, tt := range []struct {
+		name, env string
+		args      []string
+		code      int
+	}{
+		{"no token", "", nil, 1},
+		{"environment", "right-token", nil, 0},
+		{"flag wins", "wrong-token", []string{"--token", "right-token"}, 0},
+		{"wrong flag", "right-token", []string{"--token", "wrong-token"}, 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("STT_RELAY_TOKEN", tt.env)
+			dir, files := recordings(t, "a.mp3")
+			args := append([]string{"transcribe", "--server", s.url + "/v1/", "--model", "any", "--language", "ro"}, tt.args...)
+			code, _, stderr := runTest(t.Context(), env{}, append(args, files...)...)
+			if code != tt.code || strings.Contains(stderr, "-token") {
+				t.Errorf("exit %d, want %d\n%s", code, tt.code, stderr)
+			}
+			if tt.code == 0 {
+				wantText(t, filepath.Join(dir, "a.txt"), "language ro\n")
+			} else if !strings.Contains(stderr, s.url+": the server answered 401") {
+				t.Errorf("stderr:\n%s", stderr)
+			}
+		})
 	}
 }

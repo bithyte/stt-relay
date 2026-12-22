@@ -62,7 +62,7 @@ func (p *Process) Transcribe(ctx context.Context, in Input) (transcript.Transcri
 	}
 	var t transcript.Transcript
 	if p.engine == "parakeet" {
-		t, err = parseParakeet(body)
+		t, err = transcript.Parse(body) // it has the shape already
 	} else {
 		t, err = parseWhisper(body, language)
 	}
@@ -98,7 +98,7 @@ func (p *Process) post(ctx context.Context, language string, in Input) (status i
 	form := multipart.NewWriter(pw)
 	sent := make(chan error, 1)
 	go func() {
-		err := writeForm(form, fields, uploadName(in), f)
+		err := writeForm(form, fields, UploadName(in), f)
 		pw.CloseWithError(err) // nil is EOF
 		sent <- err
 	}()
@@ -178,9 +178,9 @@ func writeForm(form *multipart.Writer, fields [][2]string, filename string, file
 
 var safeExt = regexp.MustCompile(`^\.[A-Za-z0-9]{1,9}$`)
 
-// uploadName is the file name the engine is told. It needs an extension at
-// most, and the real name can hold anything.
-func uploadName(in Input) string {
+// UploadName is the file name to send with a file. The receiver needs an
+// extension at most, and the real name can hold anything.
+func UploadName(in Input) string {
 	ext := filepath.Ext(cmp.Or(in.Filename, in.Path))
 	if !safeExt.MatchString(ext) {
 		ext = ""
@@ -190,7 +190,7 @@ func uploadName(in Input) string {
 
 // replyError turns an answer other than 200 into an error.
 func (p *Process) replyError(status int, body []byte) error {
-	msg := errorMessage(body)
+	msg := ErrorMessage(body)
 	if p.engine == "parakeet" {
 		if status == http.StatusBadRequest || status == http.StatusRequestEntityTooLarge {
 			return InputError{msg}
@@ -203,10 +203,10 @@ func (p *Process) replyError(status int, body []byte) error {
 	return fmt.Errorf("%s-server answered %d: %s", p.engine, status, msg)
 }
 
-// errorMessage returns the message in an error reply, on one line and cut
-// short. whisper-server sends {"error":"..."} or plain text, parakeet-server
-// {"error":{"message":"..."}}.
-func errorMessage(body []byte) string {
+// ErrorMessage returns the message in an error reply, on one line and cut
+// short. whisper-server sends {"error":"..."} or plain text, parakeet-server and
+// other servers with OpenAI's API {"error":{"message":"..."}}.
+func ErrorMessage(body []byte) string {
 	msg := string(body)
 	var reply struct {
 		Error json.RawMessage `json:"error"`
@@ -227,21 +227,4 @@ func errorMessage(body []byte) string {
 		msg = string(r[:messageRunes]) + "..."
 	}
 	return cmp.Or(msg, "no message")
-}
-
-// parseParakeet reads parakeet-server's reply, which has a transcript's shape
-// already. Its segments start with a space.
-func parseParakeet(body []byte) (transcript.Transcript, error) {
-	var t transcript.Transcript
-	if err := json.Unmarshal(body, &t); err != nil {
-		return t, err
-	}
-	if t.Segments == nil {
-		return t, errors.New("it has no segments")
-	}
-	for i := range t.Segments {
-		t.Segments[i].ID = i
-		t.Segments[i].Text = strings.TrimSpace(t.Segments[i].Text)
-	}
-	return t, nil
 }

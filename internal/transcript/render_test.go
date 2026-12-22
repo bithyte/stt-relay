@@ -137,3 +137,19 @@ func TestRenderCueLineBreaks(t *testing.T) {
 		t.Errorf("text changed: %q", body)
 	}
 }
+
+func TestParse(t *testing.T) {
+	got, err := Parse([]byte(`{"text":" a b","duration":3,"segments":[{"id":7,"start":0,"end":1,"text":" a"},{"start":1,"end":2,"text":" b"}]}`))
+	want := Transcript{Text: " a b", Duration: 3, Segments: []Segment{{ID: 0, Start: 0, End: 1, Text: "a"}, {ID: 1, Start: 1, End: 2, Text: "b"}}}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v, %v\nwant %+v", got, err, want)
+	}
+	if _, err := Parse([]byte(`{"text":"","segments":[]}`)); err != nil {
+		t.Errorf("no speech: %v", err)
+	}
+	for _, other := range []string{``, `x`, `[]`, `{"name":"x"}`, `{"segments":{}}`} {
+		if _, err := Parse([]byte(other)); err == nil {
+			t.Errorf("%s is taken for a transcript", other)
+		}
+	}
+}

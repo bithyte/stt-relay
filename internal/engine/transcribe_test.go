@@ -213,7 +213,7 @@ func TestUploadName(t *testing.T) {
 		{Input{Path: "/a.d/x"}, "audio"},
 		{Input{Path: "/a/x."}, "audio"},
 	} {
-		if got := uploadName(tt.in); got != tt.want {
+		if got := UploadName(tt.in); got != tt.want {
 			t.Errorf("%+v is sent as %q, want %q", tt.in, got, tt.want)
 		}
 	}
