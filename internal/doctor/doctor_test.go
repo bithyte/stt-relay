@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -19,22 +18,7 @@ import (
 	"github.com/bithyte/stt-relay/internal/lock"
 )
 
-// The test binary also plays ffmpeg, under that name.
-func TestMain(m *testing.M) {
-	if strings.TrimSuffix(filepath.Base(os.Args[0]), ".exe") == "ffmpeg" {
-		if mark := os.Getenv("STT_FFMPEG_RAN"); mark != "" {
-			self, _ := os.Executable() // os.Args[0] may be a bare name
-			os.WriteFile(mark, []byte(self), 0o644)
-		}
-		if os.Getenv("STT_FFMPEG_BROKEN") != "" {
-			fmt.Fprintln(os.Stderr, "error while loading shared libraries: libavcodec.so")
-			os.Exit(127)
-		}
-		fmt.Println("ffmpeg version n7.1-test Copyright (c) the FFmpeg developers\nbuilt with gcc")
-		os.Exit(0)
-	}
-	enginetest.Main(m)
-}
+func TestMain(m *testing.M) { enginetest.Main(m) }
 
 var exe = map[bool]string{true: ".exe"}[runtime.GOOS == "windows"]
 
@@ -91,7 +75,7 @@ func newFixture(t *testing.T, mode string) *fixture {
 	t.Helper()
 	c, tmp := enginetest.Config(t, mode)
 	f := &fixture{c: c, tmp: tmp, mark: filepath.Join(t.TempDir(), "ran")}
-	t.Setenv("STT_FFMPEG_RAN", f.mark)
+	t.Setenv(enginetest.FFmpegRan, f.mark)
 	f.c.Target = "linux-x64-vulkan"
 	f.c.EngineDir, f.c.EngineBin = installDir(t, "whisper-server")
 	f.c.FFmpegDir, _ = installDir(t, "ffmpeg")
@@ -177,6 +161,7 @@ func TestAllGood(t *testing.T) {
 	if strings.Contains(out, "compute buffer") {
 		t.Errorf("the engine's output is shown:\n%s", out)
 	}
+	wantRan(t, f, f.c.FFmpegDir)
 }
 
 func TestModels(t *testing.T) {
@@ -295,7 +280,7 @@ func wantRan(t *testing.T, f *fixture, dir string) {
 	}
 }
 
-// A tampered ffmpeg isn't run, not even by the engine, which whisper-server
+// A tampered ffmpeg isn't run, not even by the engine, which parakeet-server
 // does when it starts.
 func TestBadFFmpegDir(t *testing.T) {
 	f := newFixture(t, "probe")
@@ -382,16 +367,21 @@ func TestEngineBinElsewhere(t *testing.T) {
 	})
 }
 
-func TestSystemFFmpegDoesNotHideOurs(t *testing.T) {
+// The one on PATH is no replacement for ours.
+func TestNoFFmpeg(t *testing.T) {
 	f := newFixture(t, "healthy")
-	system, bin := installDir(t, "ffmpeg")
+	system, _ := installDir(t, "ffmpeg")
 	t.Setenv("PATH", system)
 	f.c.FFmpegDir = t.TempDir()
 	write(t, filepath.Join(f.c.FFmpegDir, "lib"), []byte("lib"))
 	write(t, filepath.Join(f.c.FFmpegDir, "MANIFEST.sha256"),
 		[]byte(hashOf(t, filepath.Join(f.c.FFmpegDir, "lib"))+"  lib\n"))
 	lines, _ := f.run(t, true, names...)
-	wantLines(t, lines, map[string][2]string{"ffmpeg files": {"ok", ""}, "ffmpeg": {"FAIL", bin}})
+	wantLines(t, lines, map[string][2]string{
+		"ffmpeg files": {"ok", ""},
+		"ffmpeg":       {"FAIL", "there is no ffmpeg in " + f.c.FFmpegDir},
+		"self-test":    {"FAIL", "ffmpeg"},
+	})
 	if _, err := os.Stat(f.mark); err == nil {
 		t.Error("the system's ffmpeg was run")
 	}
@@ -399,7 +389,7 @@ func TestSystemFFmpegDoesNotHideOurs(t *testing.T) {
 
 func TestFFmpegDoesNotRun(t *testing.T) {
 	f := newFixture(t, "healthy")
-	t.Setenv("STT_FFMPEG_BROKEN", "1")
+	enginetest.SetFFmpeg(t, "broken")
 	lines, out := f.run(t, true, names...)
 	wantLines(t, lines, map[string][2]string{"ffmpeg": {"FAIL", "127"}})
 	if !strings.Contains(out, "libavcodec.so") {

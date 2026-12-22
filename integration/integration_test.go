@@ -25,6 +25,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bithyte/stt-relay/internal/config"
+	"github.com/bithyte/stt-relay/internal/engine"
+	"github.com/bithyte/stt-relay/internal/platform"
 	"github.com/bithyte/stt-relay/internal/transcript"
 )
 
@@ -247,5 +250,57 @@ func TestGarbage(t *testing.T) {
 	}
 	if entries, err := os.ReadDir(dir); err != nil || len(entries) > 0 {
 		t.Errorf("it left %v (%v)", entries, err)
+	}
+}
+
+// ffmpeg runs the installed ffmpeg, without what Transcribe does to hold it back.
+func ffmpeg(t *testing.T, args ...string) {
+	t.Helper()
+	dir, err := platform.ConfigDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := config.Load(config.Path(dir, engineName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin, err := engine.FFmpegBin(c.FFmpegDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.CommandContext(t.Context(), bin, append([]string{"-nostdin", "-v", "error"}, args...)...).CombinedOutput(); err != nil {
+		t.Fatalf("ffmpeg %q: %v\n%s", args, err, out)
+	}
+}
+
+// A playlist can name any file of the server's. Its transcript must not go to
+// whoever uploads that.
+func TestPlaylist(t *testing.T) {
+	requireBin(t)
+	private, uploads := t.TempDir(), t.TempDir()
+	m4a, aac := filepath.Join(private, "private.m4a"), filepath.Join(private, "private.aac")
+	ffmpeg(t, "-i", jfkPath, "-c:a", "aac", m4a)
+	ffmpeg(t, "-i", jfkPath, "-c:a", "aac", aac)
+	dash := `<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" mediaPresentationDuration="PT11S"
+profiles="urn:mpeg:dash:profile:isoff-on-demand:2011">
+<Period duration="PT11S"><AdaptationSet mimeType="audio/mp4" contentType="audio"><Representation id="0" bandwidth="64000">
+<BaseURL>` + m4a + `</BaseURL></Representation></AdaptationSet></Period></MPD>`
+	hls := "#EXTM3U\n#EXT-X-TARGETDURATION:11\n#EXTINF:11,\n" + aac + "\n#EXT-X-ENDLIST\n"
+	url := serve(t)
+	for name, content := range map[string]string{"dash.mpd": dash, "dash.wav": dash, "hls.m3u8": hls} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(uploads, name)
+			if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			ffmpeg(t, "-i", path, "-f", "null", "-") // or the test would prove nothing
+			code, output, dir := transcribe(t, path, "--server", url)
+			if code != 1 || !strings.Contains(output, "could not decode audio") {
+				t.Errorf("exit code %d, want 1 and an error about the audio", code)
+			}
+			if entries, err := os.ReadDir(dir); err != nil || len(entries) > 0 {
+				t.Errorf("it left %v (%v)", entries, err)
+			}
+		})
 	}
 }

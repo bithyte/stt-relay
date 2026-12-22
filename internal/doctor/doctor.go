@@ -14,7 +14,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -108,8 +107,9 @@ func (r *report) checkEngine(c config.Config, engineErr, ffmpegErr error) {
 	} else {
 		var notOnPath []string
 		if ffmpegErr != nil {
-			// The engine may run ffmpeg as it starts.
+			// parakeet-server runs ffmpeg as it starts, the first on its PATH.
 			notOnPath = []string{c.FFmpegDir}
+			c.FFmpegDir = ""
 		}
 		p, err = engine.Start(r.ctx, c, output, notOnPath...)
 	}
@@ -259,27 +259,20 @@ func (r *ctxReader) Read(p []byte) (int, error) {
 	return r.r.Read(p)
 }
 
-// checkFFmpeg finds ffmpeg as the engine would, and runs it if it's ours.
+// checkFFmpeg runs the ffmpeg in ffmpeg_dir, whose files must have passed their
+// check.
 func checkFFmpeg(ctx context.Context, c config.Config) (detail string, err error) {
-	_, env := engine.Command(c, 0, "")
-	path := findFFmpeg(env)
-	if path == "" {
-		return "", fmt.Errorf("there is no ffmpeg in %s; remove it and run install again", c.FFmpegDir)
-	}
-	found, err1 := os.Stat(filepath.Dir(path))
-	ours, err2 := os.Stat(c.FFmpegDir)
-	if err := errors.Join(err1, err2); err != nil {
+	path, err := engine.FFmpegBin(c.FFmpegDir)
+	if err != nil {
 		return "", err
 	}
-	if !os.SameFile(found, ours) {
-		return "", fmt.Errorf("the engine would run %s, there is none in %s; remove that and run install again",
-			path, c.FFmpegDir)
+	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
+		return "", fmt.Errorf("there is no ffmpeg in %s; remove it and run install again", c.FFmpegDir)
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, ffmpegWait)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, path, "-version")
-	cmd.Env = env
 	cmd.WaitDelay = time.Second
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -291,28 +284,6 @@ func checkFFmpeg(ctx context.Context, c config.Config) (detail string, err error
 		line = "version " + f[2]
 	}
 	return path + ", " + strings.TrimSpace(line), nil
-}
-
-// findFFmpeg returns the first ffmpeg on env's PATH, or "". exec.LookPath
-// alone would search our own PATH.
-func findFFmpeg(env []string) string {
-	for _, kv := range env {
-		key, value, _ := strings.Cut(kv, "=")
-		if key != "PATH" && !(runtime.GOOS == "windows" && strings.EqualFold(key, "PATH")) {
-			continue
-		}
-		for _, dir := range filepath.SplitList(value) {
-			if dir == "" {
-				dir = "."
-			}
-			// Not Join, which would drop the "." and leave a bare name.
-			if path, err := exec.LookPath(dir + string(os.PathSeparator) + "ffmpeg"); err == nil {
-				return path
-			}
-		}
-		break
-	}
-	return ""
 }
 
 // checkGPU judges the device that the engine said it runs on.

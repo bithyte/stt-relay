@@ -14,26 +14,25 @@ import (
 )
 
 // Command returns the arguments and the environment to run c's engine with,
-// listening on the loopback port and keeping uploads in tmpDir.
+// listening on the loopback port. parakeet-server keeps uploads in tmpDir;
+// whisper-server, without --convert, keeps them in memory and runs no ffmpeg.
 func Command(c config.Config, port int, tmpDir string) (args, env []string) {
 	args = []string{"--host", "127.0.0.1", "--port", strconv.Itoa(port)}
 	if c.Engine == "parakeet" {
 		args = append(args, parakeetArgs(c, tmpDir)...)
 	} else {
-		args = append(args, whisperArgs(c, tmpDir)...)
+		args = append(args, whisperArgs(c)...)
 	}
 	return args, prependPath(os.Environ(), c.FFmpegDir, runtime.GOOS == "windows")
 }
 
-func whisperArgs(c config.Config, tmpDir string) []string {
+func whisperArgs(c config.Config) []string {
 	// The engine's default is en, which translates. An unknown language is
 	// passed on, for the engine to refuse.
 	language, _ := languageCode(cmp.Or(c.Language, "auto"))
 	args := []string{
 		"-m", c.Model,
 		"-t", strconv.Itoa(c.Threads),
-		"--convert",
-		"--tmp-dir", tmpDir,
 		"-bs", strconv.Itoa(c.Whisper.BeamSize),
 		"-mc", strconv.Itoa(c.Whisper.MaxContext),
 		"-ml", "100000", // natural segments, not wrapped at 60 characters
@@ -54,8 +53,8 @@ func parakeetArgs(c config.Config, tmpDir string) []string {
 		"--model", c.Model,
 		"--threads", strconv.Itoa(c.Threads),
 		"--tmp-dir", tmpDir,
-		// The form around a file just under our limit makes it a bit bigger.
-		"--max-upload-mb", strconv.Itoa(c.MaxUploadMB + 1),
+		// Of the WAV that Transcribe sends, however big the file it's from.
+		"--max-upload-mb", strconv.FormatInt(maxWAV>>20+2, 10),
 	}
 	if c.GPU {
 		return append(args, "--gpu-device", strconv.Itoa(c.GPUDevice))

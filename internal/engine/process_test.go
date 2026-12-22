@@ -69,14 +69,14 @@ func waitDone(t *testing.T, p *Process) {
 func TestStartHealthy(t *testing.T) {
 	c, _ := enginetest.Config(t, "healthy")
 	p := start(t, t.Context(), c, io.Discard)
-	if !strings.HasPrefix(p.URL(), "http://127.0.0.1:") {
-		t.Errorf("URL %q", p.URL())
+	if !strings.HasPrefix(p.url, "http://127.0.0.1:") {
+		t.Errorf("URL %q", p.url)
 	}
-	get(t, p.URL()+"/health")
+	get(t, p.url+"/health")
 	if got := p.GPU(); got != "Vulkan0" {
 		t.Errorf("GPU %q, want Vulkan0", got)
 	}
-	if path := get(t, p.URL()+"/path"); !strings.HasPrefix(path, c.FFmpegDir+string(os.PathListSeparator)) {
+	if path := get(t, p.url+"/path"); !strings.HasPrefix(path, c.FFmpegDir+string(os.PathListSeparator)) {
 		t.Errorf("the child's PATH is %q, want %q first", path, c.FFmpegDir)
 	}
 	select {
@@ -127,9 +127,9 @@ func TestLogIsComplete(t *testing.T) {
 	c, _ := enginetest.Config(t, "healthy")
 	var log bytes.Buffer
 	p := start(t, t.Context(), c, &log)
-	get(t, p.URL()+"/flood") // hangs if nobody drains the pipe
+	get(t, p.url+"/flood") // hangs if nobody drains the pipe
 	p.Stop()
-	want := strings.TrimPrefix(p.URL(), "http://") + "\n" + enginetest.WhisperLog + "unfinished" + enginetest.FloodText()
+	want := strings.TrimPrefix(p.url, "http://") + "\n" + enginetest.WhisperLog + "unfinished" + enginetest.FloodText()
 	if got := log.String(); got != want {
 		t.Errorf("the log has %d bytes, want %d; it starts with %.300q", len(got), len(want), got)
 	}
@@ -161,7 +161,7 @@ func TestStop(t *testing.T) {
 		t.Errorf("Stop took %v", d)
 	}
 	p.Stop()
-	p.CleanTmp()
+	p.cleanTmp()
 	wantEmpty(t, tmp)
 }
 
@@ -211,7 +211,7 @@ func TestStopLeftoverChild(t *testing.T) {
 	wantEmpty(t, tmp)
 }
 
-// On Windows, say, an ffmpeg that outlives the engine keeps its files.
+// On Windows, say, an ffmpeg that outlives parakeet-server keeps its files.
 func TestTmpDirStays(t *testing.T) {
 	c, tmp := enginetest.Config(t, "healthy")
 	fail := errors.New("still in use")
@@ -325,7 +325,7 @@ func TestCancelAfterStart(t *testing.T) {
 func TestDoneOnCrash(t *testing.T) {
 	c, tmp := enginetest.Config(t, "healthy")
 	p := start(t, t.Context(), c, io.Discard)
-	if resp, err := http.Get(p.URL() + "/crash"); err == nil {
+	if resp, err := http.Get(p.url + "/crash"); err == nil {
 		resp.Body.Close()
 		t.Error("the engine answered instead of crashing")
 	}
@@ -336,7 +336,7 @@ func TestDoneOnCrash(t *testing.T) {
 
 // Something else took the port and answers /health, while the engine exits.
 func TestExitBeatsHealth(t *testing.T) {
-	p := &Process{done: make(chan struct{})}
+	p := &Process{done: make(chan struct{}), gone: make(chan struct{})}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		close(p.done)
 	}))
@@ -356,6 +356,6 @@ func TestCleanTmp(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(p.tmpDir, "upload.wav"), []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	p.CleanTmp()
+	p.cleanTmp()
 	wantEmpty(t, p.tmpDir) // which fails if the dir is gone
 }

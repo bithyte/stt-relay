@@ -9,8 +9,9 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
+
+	"github.com/bithyte/stt-relay/internal/engine"
 )
 
 // maxFieldBytes caps every non-file form field.
@@ -28,12 +29,10 @@ var keptFields = map[string]bool{
 	"timestamp_granularities[]": true,
 }
 
-var suffixRE = regexp.MustCompile(`^\.[A-Za-z0-9]{1,9}$`)
-
 // upload is a parsed request body: the file part saved on disk plus the
 // other form fields.
 type upload struct {
-	path   string // <dir>/input<suffix>
+	path   string // <dir>/input<extension>
 	size   int64
 	fields map[string][]string
 }
@@ -128,7 +127,7 @@ func readUpload(body io.Reader, contentType, dir string, limit int64) (*upload, 
 		switch {
 		case name == "file" && !haveFile:
 			haveFile = true
-			up.path = filepath.Join(dir, "input"+suffixOf(part.FileName()))
+			up.path = filepath.Join(dir, "input"+engine.SafeExt(part.FileName()))
 			n, err := saveFile(up.path, part)
 			if err != nil {
 				return nil, classify(err, limit)
@@ -178,14 +177,4 @@ func saveFile(path string, r io.Reader) (int64, error) {
 		err = &diskError{cerr}
 	}
 	return n, err
-}
-
-// suffixOf returns the extension of the client's filename if it is a plain
-// ".ext" of 1 to 9 letters or digits, else "". It is only a hint for ffmpeg.
-func suffixOf(filename string) string {
-	ext := filepath.Ext(filepath.Base(filename))
-	if suffixRE.MatchString(ext) {
-		return ext
-	}
-	return ""
 }

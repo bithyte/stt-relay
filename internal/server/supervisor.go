@@ -72,10 +72,10 @@ func (s *Supervisor) release() { <-s.slot }
 // Transcribe is engine.Process.Transcribe, but may be called by several at a
 // time: they take turns. If the engine dies during a request, that one fails.
 //
-// A cancelled request returns at once. The engine stops working on it a little
-// later: whisper-server looks whether the connection is closed after each step
-// of the model, but not while ffmpeg converts the file. The next request waits
-// for that, because a restart would load the model again.
+// A cancelled request returns at once, and its ffmpeg is gone by then. The
+// engine stops working on it a little later: whisper-server looks whether the
+// connection is closed after each step of the model. The next request waits for
+// that, because a restart would load the model again.
 func (s *Supervisor) Transcribe(ctx context.Context, in engine.Input) (transcript.Transcript, error) {
 	select {
 	case s.slot <- struct{}{}:

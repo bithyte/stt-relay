@@ -153,7 +153,8 @@ func (r Remote) request(ctx context.Context, base string, in engine.Input, f *os
 	for _, field := range fields {
 		w.WriteField(field[0], field[1])
 	}
-	w.CreateFormFile("file", engine.UploadName(in))
+	// The server needs an extension at most, and the real name can hold anything.
+	w.CreateFormFile("file", "audio"+engine.SafeExt(in.Path))
 	head := bytes.Clone(form.Bytes())
 	form.Reset()
 	w.Close()

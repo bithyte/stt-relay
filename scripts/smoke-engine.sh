@@ -48,7 +48,7 @@ start() {
 		port=$((20000 + RANDOM % 20000))
 	done
 	"$engine_dir/whisper-server" -ng -m "$cache/ggml-tiny.bin" --vad -vm "$cache/vad.bin" \
-		--convert --tmp-dir "$work" -ml 100000 -nlp -l en \
+		-ml 100000 -nlp -l en \
 		--host 127.0.0.1 --port "$port" >"$work/server.log" 2>&1 &
 	pid=$!
 	local i

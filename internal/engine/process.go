@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -43,12 +44,16 @@ var healthClient = &http.Client{
 
 // Process is a running engine.
 type Process struct {
-	url    string
-	gpu    string
-	tmpDir string
-	cancel context.CancelFunc // makes os/exec stop the child
-	done   chan struct{}
-	state  *os.ProcessState // how the child ended; read it after done
+	url       string // without a trailing slash
+	gpu       string
+	tmpDir    string
+	ffmpegDir string
+	cancel    context.CancelFunc // makes os/exec stop the child
+	gone      chan struct{}      // closed as soon as the child has exited
+	done      chan struct{}      // closed after gone, once the temp dir is dealt with
+	state     *os.ProcessState   // how the child ended; read it after done
+
+	converting sync.Mutex // held while ffmpeg may write to tmpDir
 
 	engine   string
 	model    string
@@ -106,21 +111,26 @@ func Start(ctx context.Context, c config.Config, log io.Writer, notOnPath ...str
 	}
 
 	p := &Process{
-		url:      fmt.Sprintf("http://127.0.0.1:%d", port),
-		tmpDir:   tmpDir,
-		cancel:   cancel,
-		done:     make(chan struct{}),
-		engine:   c.Engine,
-		model:    c.ModelName,
-		language: language,
+		url:       fmt.Sprintf("http://127.0.0.1:%d", port),
+		tmpDir:    tmpDir,
+		ffmpegDir: c.FFmpegDir,
+		cancel:    cancel,
+		gone:      make(chan struct{}),
+		done:      make(chan struct{}),
+		engine:    c.Engine,
+		model:     c.ModelName,
+		language:  language,
 	}
 	go out.copyTo(log)
 	go func() {
 		cmd.Wait() // how it went is in cmd.ProcessState
 		p.state = cmd.ProcessState
 		cancel()
-		out.finish() // the last write to log but for removeTmp's
+		close(p.gone) // which ends our ffmpeg
+		out.finish()  // the last write to log but for removeTmp's
+		p.converting.Lock()
 		removeTmp(tmpDir, log)
+		p.converting.Unlock()
 		close(p.done)
 	}()
 
@@ -219,17 +229,16 @@ func (p *Process) healthy(ctx context.Context) bool {
 	return resp.StatusCode == http.StatusOK
 }
 
-func (p *Process) exited() bool {
+func (p *Process) exited() bool { return isClosed(p.done) }
+
+func isClosed(ch <-chan struct{}) bool {
 	select {
-	case <-p.done:
+	case <-ch:
 		return true
 	default:
 		return false
 	}
 }
-
-// URL is the engine's base URL, without a trailing slash.
-func (p *Process) URL() string { return p.url }
 
 // GPU is the device the engine runs on, such as Vulkan0, or "" for the CPU.
 func (p *Process) GPU() string { return p.gpu }
@@ -249,10 +258,9 @@ func (p *Process) Stop() {
 	removeAll(p.tmpDir)
 }
 
-// CleanTmp empties the temp dir. The engine can leave uploads there. Call it
-// only between requests, as Transcribe does: it would take the running one's
-// file away.
-func (p *Process) CleanTmp() {
+// cleanTmp empties the temp dir, which has the WAV of the last request and maybe
+// what the engine left. Call it only between requests, as Transcribe does.
+func (p *Process) cleanTmp() {
 	entries, _ := os.ReadDir(p.tmpDir) // it's gone if the engine is
 	for _, e := range entries {
 		os.RemoveAll(filepath.Join(p.tmpDir, e.Name()))

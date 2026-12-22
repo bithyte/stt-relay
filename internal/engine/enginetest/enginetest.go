@@ -1,4 +1,5 @@
-// Package enginetest lets a test binary play the engine that engine.Start runs.
+// Package enginetest lets a test binary play the engine that engine.Start runs,
+// and ffmpeg.
 package enginetest
 
 import (
@@ -9,7 +10,6 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
-	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -29,20 +29,34 @@ var WhisperLog = "whisper_backend_init_gpu: device 0: Vulkan0 (type: 1)\n" +
 
 const floodLines = 20000
 
-// Main is for a package's TestMain. It turns the test binary into a fake engine
-// if STT_FAKE_ENGINE is set. The value is the mode, see fakeEngine.
+// Main is for a package's TestMain. It turns the test binary into a fake ffmpeg
+// if that is its name, see SetFFmpeg, and into a fake engine if STT_FAKE_ENGINE
+// is set. The value is the mode, see fakeEngine.
 func Main(m *testing.M) {
-	if mode := os.Getenv("STT_FAKE_ENGINE"); mode != "" {
+	mode := os.Getenv("STT_FAKE_ENGINE")
+	if mode != "" || isFFmpeg() {
 		// The tests stop their children. This is for when the test process
 		// itself is killed or times out.
 		time.AfterFunc(30*time.Second, func() { os.Exit(1) })
+	}
+	switch {
+	case isFFmpeg():
+		os.Exit(fakeFFmpeg(os.Getenv("STT_FAKE_FFMPEG"), os.Args[1:]))
+	case mode != "":
 		os.Exit(fakeEngine(mode, os.Args[1:]))
 	}
-	os.Exit(m.Run())
+	var err error
+	if ffmpegDir, err = makeFFmpeg(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	code := m.Run()
+	os.RemoveAll(ffmpegDir)
+	os.Exit(code)
 }
 
 // Config makes engine.Start run this test binary as an engine in the given
-// mode. SetMode changes it for later starts. The returned dir is where temp
+// mode, and as an ffmpeg that works. SetMode changes it for later starts. The returned dir is where temp
 // dirs go; it must be empty in the end.
 func Config(t *testing.T, mode string) (config.Config, string) {
 	t.Helper()
@@ -57,9 +71,12 @@ func Config(t *testing.T, mode string) (config.Config, string) {
 	c := config.Default("whisper")
 	c.EngineBin = exe
 	c.Model = "model.bin"
-	c.FFmpegDir = filepath.Join(tmp, "no-such-ffmpeg")
+	c.FFmpegDir = FFmpegDir()
 	return c, tmp
 }
+
+// FFmpegDir is a dir with the fake ffmpeg.
+func FFmpegDir() string { return ffmpegDir }
 
 // SetMode sets the mode of the engines started from now on.
 func SetMode(t *testing.T, mode string) {
@@ -78,7 +95,7 @@ func fakeEngine(mode string, args []string) int {
 	switch mode {
 	case "cpu": // found no GPU
 		gpuLog = "whisper_backend_init_gpu: no GPU found\n"
-	case "probe": // like whisper-server --convert, which wants ffmpeg at once
+	case "probe": // like parakeet-server, which wants ffmpeg at once
 		if err := exec.Command("ffmpeg", "-version").Run(); err != nil {
 			fmt.Fprintln(os.Stderr, "error: ffmpeg is not found:", err)
 			return 0

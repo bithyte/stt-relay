@@ -58,12 +58,14 @@ func fakeProcess(t *testing.T, engine string, handler http.HandlerFunc) *Process
 	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
 	return &Process{
-		url:      srv.URL,
-		tmpDir:   t.TempDir(),
-		done:     make(chan struct{}),
-		engine:   engine,
-		model:    "some-model",
-		language: "auto",
+		url:       srv.URL,
+		tmpDir:    t.TempDir(),
+		ffmpegDir: enginetest.FFmpegDir(),
+		gone:      make(chan struct{}),
+		done:      make(chan struct{}),
+		engine:    engine,
+		model:     "some-model",
+		language:  "auto",
 	}
 }
 
@@ -191,7 +193,7 @@ func TestRequest(t *testing.T) {
 			if _, err := p.Transcribe(t.Context(), Input{Path: inputFile(t), Language: tt.language}); err != nil {
 				t.Fatal(err)
 			}
-			want := upload{path: tt.path, form: tt.form, filename: "audio.mp3", content: "audio bytes"}
+			want := upload{path: tt.path, form: tt.form, filename: "audio.wav", content: enginetest.Decoded + "audio bytes"}
 			if !reflect.DeepEqual(got, want) {
 				t.Errorf("got  %+v\nwant %+v", got, want)
 			}
@@ -199,51 +201,20 @@ func TestRequest(t *testing.T) {
 	}
 }
 
-func TestUploadName(t *testing.T) {
-	for _, tt := range []struct {
-		in   Input
-		want string
-	}{
-		{Input{Path: "/a/talk.MP4"}, "audio.MP4"},
-		{Input{Path: "/tmp/upload-1", Filename: `Lecția 1 "intro".mp3`}, "audio.mp3"},
-		{Input{Path: "/tmp/upload-1.bin", Filename: "a\r\nb.wav"}, "audio.wav"},
-		{Input{Path: "/a/x", Filename: "x.m\"p\n3"}, "audio"},
-		{Input{Path: "/a/x", Filename: "x.lecția"}, "audio"},
-		{Input{Path: "/a/x", Filename: "x.tenletters"}, "audio"},
-		{Input{Path: "/a.d/x"}, "audio"},
-		{Input{Path: "/a/x."}, "audio"},
-	} {
-		if got := UploadName(tt.in); got != tt.want {
-			t.Errorf("%+v is sent as %q, want %q", tt.in, got, tt.want)
+func TestWhisperEmptyAudio(t *testing.T) {
+	var tmp string
+	p := fakeProcess(t, "whisper", func(w http.ResponseWriter, r *http.Request) {
+		if _, err := os.Stat(filepath.Join(tmp, "audio.wav")); err != nil {
+			t.Error(err)
 		}
+		answer(t, 400, "Invalid request")(w, r) // its error handler replaces the body
+	})
+	tmp = p.tmpDir
+	_, err := p.Transcribe(t.Context(), Input{Path: inputFile(t)})
+	if err != (InputError{"audio is empty"}) {
+		t.Errorf("got %#v", err)
 	}
-}
-
-func TestWhisperBadAudio(t *testing.T) {
-	for _, tt := range []struct {
-		name   string
-		status int
-		body   string
-	}{
-		{"ffmpeg fails", 500, `{"error":"FFmpeg conversion failed."}`},
-		{"unreadable WAV", 400, "Invalid request"}, // its error handler replaces the body
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			tmp := t.TempDir()
-			p := fakeProcess(t, "whisper", func(w http.ResponseWriter, r *http.Request) {
-				if err := os.WriteFile(filepath.Join(tmp, "whisper-server-1.wav"), nil, 0o600); err != nil {
-					t.Error(err)
-				}
-				answer(t, tt.status, tt.body)(w, r)
-			})
-			p.tmpDir = tmp
-			_, err := p.Transcribe(t.Context(), Input{Path: inputFile(t)})
-			if err != (InputError{"could not decode audio"}) {
-				t.Errorf("got %#v", err)
-			}
-			wantEmpty(t, tmp)
-		})
-	}
+	wantEmpty(t, tmp)
 }
 
 func TestParakeet(t *testing.T) {
@@ -486,10 +457,12 @@ func TestCrashWithOpenConnection(t *testing.T) {
 	p, asked := stuckProcess(t, true)
 	go func() {
 		<-asked
+		close(p.gone)
 		close(p.done)
 	}()
+	path := inputFile(t)
 	within(t, 10*time.Second, func() {
-		_, err := p.Transcribe(t.Context(), Input{Path: inputFile(t)})
+		_, err := p.Transcribe(t.Context(), Input{Path: path})
 		if err == nil || !strings.Contains(err.Error(), "whisper-server exited") {
 			t.Errorf("got %v, want an error that says it exited", err)
 		}
