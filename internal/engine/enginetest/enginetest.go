@@ -114,6 +114,7 @@ func fakeEngine(mode string, args []string) int {
 		text, n := "language "+language, 1
 		switch mode {
 		case "crash":
+			fmt.Fprintln(os.Stderr, "crashing")
 			os.Exit(3)
 		case "hang":
 			fmt.Fprintln(os.Stderr, "hanging")

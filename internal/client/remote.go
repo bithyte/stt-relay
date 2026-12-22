@@ -81,7 +81,7 @@ func (r Remote) Transcribe(ctx context.Context, in engine.Input) (transcript.Tra
 	if ctx.Err() != nil {
 		return transcript.Transcript{}, ctx.Err()
 	}
-	return transcript.Transcript{}, errors.New(r.hide(fmt.Sprintf("%s: %v", base, err)))
+	return transcript.Transcript{}, errors.New(oneLine(r.hide(fmt.Sprintf("%s: %v", base, err))))
 }
 
 // hide removes the token from what the server says.

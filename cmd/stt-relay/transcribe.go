@@ -96,22 +96,25 @@ func checkFlags(serverURL, token, engineName, path, model, language string) erro
 	return nil
 }
 
-// localEngine is a Supervisor whose errors quote the engine's last output.
+// localEngine is a Supervisor whose errors quote what the engine printed last
+// about the file.
 type localEngine struct {
 	*server.Supervisor
 	output *tailLog
 }
 
 func (l *localEngine) Transcribe(ctx context.Context, in engine.Input) (transcript.Transcript, error) {
+	l.output.clear()
 	t, err := l.Supervisor.Transcribe(ctx, in)
-	if err == nil {
-		return t, nil
+	output := l.output.String()
+	if err == nil || output == "" {
+		return t, err
 	}
 	select {
 	case <-l.Failed(): // the error of a failed start has it already
 		return t, err
 	default:
-		return t, fmt.Errorf("%w\nthe engine's last output:\n%s", err, l.output)
+		return t, fmt.Errorf("%w\nthe engine's last output:\n%s", err, output)
 	}
 }
 
@@ -132,6 +135,12 @@ func (l *tailLog) Write(p []byte) (int, error) {
 		l.lines = l.lines[1:]
 	}
 	return len(p), nil
+}
+
+func (l *tailLog) clear() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.lines = nil
 }
 
 func (l *tailLog) String() string {

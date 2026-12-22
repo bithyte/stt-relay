@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -75,8 +76,8 @@ func (b Batch) Run(ctx context.Context, files []string) (exitCode int) {
 				skipped++
 			case err == nil:
 				transcribed++
-			case ctx.Err() == nil:
-				b.logf("%s: %v", name, err)
+			case err != errStopped:
+				b.logf("%s: %s", name, j.describe(err))
 				failed = append(failed, name)
 			}
 		}
@@ -125,6 +126,23 @@ func (b Batch) startOnce() func(context.Context) (Transcriber, error) {
 	}
 }
 
+// errStopped is for a file that ctx has ended.
+var errStopped = errors.New("stopped")
+
+// describe returns err's message to follow the input's name. It's one line,
+// unless it quotes an engine's output.
+func (j job) describe(err error) string {
+	var path *fs.PathError
+	var link *os.LinkError
+	if errors.As(err, &path) && path.Path == j.input {
+		return path.Err.Error()
+	}
+	if path != nil || errors.As(err, &link) {
+		return oneLine(err.Error()) // a path can hold a line break
+	}
+	return err.Error()
+}
+
 // file does one job. progress goes in the log if there's something to do.
 func (b Batch) file(ctx context.Context, j job, start func(context.Context) (Transcriber, error), progress string) (warnings []string, skipped bool, err error) {
 	missing := false
@@ -132,6 +150,7 @@ func (b Batch) file(ctx context.Context, j job, start func(context.Context) (Tra
 		missing = missing || !done(j.output(f))
 	}
 	name := oneLine(j.input)
+	// Even if the input itself is gone by now: there's nothing left to do for it.
 	if !missing && !b.Force {
 		b.logf("%s: skipped, it's done already", name)
 		return b.stored(j), true, nil
@@ -144,12 +163,18 @@ func (b Batch) file(ctx context.Context, j job, start func(context.Context) (Tra
 		return nil, false, err
 	}
 	t, err := start(ctx)
+	if err != nil && ctx.Err() != nil {
+		return nil, false, errStopped
+	}
 	if err != nil {
 		return nil, false, err
 	}
 	b.logf("%s: transcribing, %s", name, progress)
 	began := time.Now()
 	res, err := t.Transcribe(ctx, engine.Input{Path: j.input, Language: b.Language})
+	if err != nil && ctx.Err() != nil {
+		return nil, false, errStopped
+	}
 	if err != nil {
 		return nil, false, err
 	}

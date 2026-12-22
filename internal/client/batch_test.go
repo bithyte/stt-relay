@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -184,6 +185,7 @@ func TestWritesOutputs(t *testing.T) {
 func TestOutputNames(t *testing.T) {
 	for file, want := range map[string]string{
 		"a.b.mp3": "a.b.srt", "noext": "noext.srt", ".hidden": ".hidden.srt", "x.": "x.srt",
+		"..mp3": "..mp3.srt", "...mp3": "...mp3.srt", // not into the parent dirs
 	} {
 		if runtime.GOOS == "windows" && strings.HasSuffix(file, ".") {
 			continue // it drops the dot
@@ -351,6 +353,28 @@ func TestBadInputs(t *testing.T) {
 	wantFiles(t, dir, "folder.mp3", "ok.mp3", "ok.txt")
 }
 
+// An error names the file once, on one line, whatever its name is.
+func TestErrorLines(t *testing.T) {
+	dir := t.TempDir()
+	missing := filepath.Join(dir, "a\nb.mp3")
+	b, log := batch(&fake{})
+	wantRun(t, b, 1, missing)
+	lines := strings.Split(strings.TrimSpace(log.String()), "\n")
+	if len(lines) != 2 || strings.Count(lines[0], "a?b.mp3") != 1 {
+		t.Errorf("log:\n%s", log)
+	}
+
+	odd := touch(t, dir, oddName())[0]
+	touch(t, dir, strings.TrimSuffix(oddName(), ".mp3")+".srt/in-the-way")
+	log.Reset()
+	b.Formats, b.Force = []string{"srt"}, true
+	wantRun(t, b, 1, odd)
+	wantLog(t, b, ".srt")
+	if strings.Contains(log.String(), "\n.srt") {
+		t.Errorf("log:\n%s", log)
+	}
+}
+
 func TestUnwritableDir(t *testing.T) {
 	dir := t.TempDir()
 	file := touch(t, dir, "in/x.mp3", "taken")
@@ -420,19 +444,90 @@ func TestForeignJSON(t *testing.T) {
 	dir := t.TempDir()
 	file := touch(t, dir, "a.mp3", "a.json", "a.txt")
 	f := &fake{}
-	b, _ := batch(f)
+	b, log := batch(f)
 	b.Formats = []string{"txt"}
 	wantRun(t, b, 0, file[0])
 	wantLog(t, b, "a.json", "1 skipped")
 
-	// It isn't replaced for the sake of warnings either, but that's told.
-	f.answer("a.mp3", warns)
+	// It isn't replaced for the sake of warnings either, not even with Force,
+	// but that's told.
 	b.Formats = []string{"srt"}
-	wantRun(t, b, 1, file[0])
-	if got := read(t, file[1]); got != "content of a.json" {
+	const segments = `"segments":[{"id":0,"start":0,"end":1,"text":"x"%s}]`
+	for _, foreign := range []string{
+		"content of a.json",
+		`{"my":"notes"}`,
+		`{"segments":[]}`,
+		`{"task":"transcribe","language":"ro","segments":null}`,
+		`{"task":"transcribe","language":"ro","segments":[]} {}`,
+		`{"task":"transcribe","language":"ro",` + fmt.Sprintf(segments, `,"avg_logprob":-0.1`) + `}`,
+	} {
+		if err := os.WriteFile(file[1], []byte(foreign), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		for _, warn := range []bool{true, false} {
+			for _, force := range []bool{false, true} {
+				os.Remove(filepath.Join(dir, "a.srt"))
+				f.script, b.Force = nil, force
+				if warn {
+					f.answer("a.mp3", warns)
+				}
+				log.Reset()
+				b.Run(t.Context(), file[:1])
+				if got := read(t, file[1]); got != foreign {
+					t.Errorf("force %t, warnings %t: %s is now %q", force, warn, foreign, got)
+				}
+				if told := strings.Contains(log.String(), "a.json already exists"); told != warn {
+					t.Errorf("force %t, warnings %t, told: %t\n%s", force, warn, told, log)
+				}
+				wantFiles(t, dir, "a.mp3", "a.json", "a.txt", "a.srt")
+			}
+		}
+	}
+
+	// Who asks for the JSON and for Force gets both.
+	b.Formats, b.Force = []string{"json"}, true
+	wantRun(t, b, 0, file[0])
+	if got := read(t, file[1]); !strings.Contains(got, "Salut") {
+		t.Errorf("a.json is still %q", got)
+	}
+}
+
+// The JSON that an earlier run left for its warnings doesn't outlive a rerun
+// that has none, or others.
+func TestStaleWarnings(t *testing.T) {
+	dir := t.TempDir()
+	file := touch(t, dir, "a.mp3")[0]
+	f := &fake{}
+	f.answer("a.mp3", func(context.Context) (transcript.Transcript, error) {
+		// From a plain server that doesn't say much.
+		return transcript.Transcript{Warnings: []string{"old"}}, nil
+	})
+	b, log := batch(f)
+	b.Formats = []string{"srt"}
+	wantRun(t, b, 1, file)
+
+	// Without Force it stays, whatever is written beside it.
+	f.answer("a.mp3", warns)
+	b.Formats = []string{"txt"}
+	wantRun(t, b, 1, file)
+	if got := read(t, filepath.Join(dir, "a.json")); !strings.Contains(got, `"old"`) {
 		t.Errorf("a.json is now %q", got)
 	}
-	wantLog(t, b, "a.json already exists")
+
+	b.Formats, b.Force = []string{"srt"}, true
+	wantRun(t, b, 1, file)
+	if got := read(t, filepath.Join(dir, "a.json")); strings.Contains(got, `"old"`) || !strings.Contains(got, "suspected loop") {
+		t.Errorf("a.json is now %q", got)
+	}
+	f.script = nil
+	wantRun(t, b, 0, file)
+	log.Reset()
+	b.Force = false
+	wantRun(t, b, 0, file)
+	wantLog(t, b, "1 skipped")
+	if strings.Contains(log.String(), "warning") {
+		t.Errorf("old warnings:\n%s", log)
+	}
 }
 
 // A rerun must notice what's missing, so what tells it that a file is done, or
@@ -501,6 +596,23 @@ func TestCancelDuringStart(t *testing.T) {
 		t.Errorf("exit %d\n%s", code, log)
 	}
 	wantLog(t, b, "1 not done")
+}
+
+// A file whose transcript was there in time is written, and if that fails it's
+// told, although the run is being stopped.
+func TestCancelDuringWrite(t *testing.T) {
+	dir := t.TempDir()
+	files := touch(t, dir, "a.mp3", "b.mp3")
+	touch(t, dir, "a.srt/in-the-way")
+	f := &fake{}
+	ctx, cancel := context.WithCancel(t.Context())
+	f.answer("a.mp3", func(context.Context) (transcript.Transcript, error) { cancel(); return sample(), nil })
+	b, _ := batch(f)
+	b.Formats, b.Force = []string{"srt"}, true
+	if code := b.Run(ctx, files); code != 1 {
+		t.Errorf("exit %d", code)
+	}
+	wantLog(t, b, files[0]+": ", "1 failed: "+files[0], "1 not done")
 }
 
 // The engine dies in the middle of a batch: one file fails, the next gets

@@ -72,13 +72,16 @@ func TestTranscribeWarnings(t *testing.T) {
 func TestTranscribeEngineFails(t *testing.T) {
 	for _, tt := range []struct{ mode, want string }{
 		{"badflag", "unknown argument: --nope"},
-		{"crash", "no GPU found"},
+		{"crash", "crashing"},
 	} {
 		c, tmp := enginetest.Config(t, tt.mode)
 		dir, files := recordings(t, "a.mp3")
 		code, _, stderr := runTest(t.Context(), installed(t, c), "transcribe", files[0])
 		if code != 1 || strings.Count(stderr, tt.want) != 1 || !strings.Contains(stderr, "1 failed: "+files[0]) {
 			t.Errorf("%s: exit %d\n%s", tt.mode, code, stderr)
+		}
+		if strings.Contains(stderr, "no GPU found") {
+			t.Errorf("%s: output from before the file:\n%s", tt.mode, stderr)
 		}
 		if n := strings.Count(stderr, "\n"); n > 40 {
 			t.Errorf("%s: %d lines", tt.mode, n)

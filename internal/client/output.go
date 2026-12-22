@@ -1,7 +1,9 @@
 package client
 
 import (
+	"bytes"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -43,7 +45,8 @@ func (b Batch) plan(files []string) ([]job, error) {
 	inputs := map[string]string{} // the same
 	for i, file := range files {
 		dir, name := filepath.Split(filepath.Clean(file))
-		if stem := strings.TrimSuffix(name, filepath.Ext(name)); stem != "" {
+		// A stem of dots would lead to a parent dir.
+		if stem := strings.TrimSuffix(name, filepath.Ext(name)); stem != "" && stem != "." && stem != ".." {
 			name = stem
 		}
 		if b.OutDir != "" {
@@ -125,9 +128,31 @@ func (b Batch) stored(j job) []string {
 	return t.Warnings
 }
 
+// ours reports whether path is a JSON file that only stt-relay would write: a
+// transcript with nothing in it that Transcript doesn't have.
+func ours(path string) bool {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	var keys map[string]json.RawMessage
+	if json.Unmarshal(data, &keys) != nil { // also if something follows the object
+		return false
+	}
+	var t transcript.Transcript
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	return dec.Decode(&t) == nil && keys["task"] != nil && keys["language"] != nil && t.Segments != nil
+}
+
 // write writes j's outputs, or without Force the missing ones, and returns
-// their paths. A run that's cut short has to leave a mark for the next: the
-// JSON is last, so that it's missing, unless it's only there for its warnings.
+// their paths. A JSON file that isn't asked for is written if there are
+// warnings, or with Force to replace those of an earlier run, but never over a
+// file that isn't ours.
+//
+// A run that's cut short has to leave a mark for the next. So the JSON is last,
+// to be missing or still have its old warnings, unless it's only there for the
+// new ones.
 func (b Batch) write(j job, t transcript.Transcript) (written []string, err error) {
 	var order []string
 	for _, f := range b.Formats {
@@ -135,17 +160,21 @@ func (b Batch) write(j job, t transcript.Transcript) (written []string, err erro
 			order = append(order, f)
 		}
 	}
-	if slices.Contains(b.Formats, "json") {
-		order = append(order, "json")
-	} else if len(t.Warnings) > 0 {
+	path, asked := j.output("json"), slices.Contains(b.Formats, "json")
+	exists := done(path)
+	switch {
+	case exists && !(b.Force && (asked || ours(path))):
+		if len(t.Warnings) > 0 {
+			b.logf("%s: %s already exists, so the warnings aren't kept", oneLine(j.input), oneLine(path))
+		}
+	case !asked && len(t.Warnings) > 0:
 		order = append([]string{"json"}, order...)
+	case asked || exists:
+		order = append(order, "json")
 	}
 	for _, f := range order {
 		path := j.output(f)
 		if !b.Force && done(path) {
-			if f == "json" && len(t.Warnings) > 0 {
-				b.logf("%s: %s already exists, so the warnings aren't kept", oneLine(j.input), oneLine(path))
-			}
 			continue
 		}
 		body, _, err := transcript.Render(t, formats[f], true)
