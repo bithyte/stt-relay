@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/bithyte/stt-relay/internal/transcript"
 )
@@ -19,6 +20,14 @@ const splitGap = 2.0
 // took 1.1 s at most, but for the ones with a silence inside. A music note can
 // last.
 const longToken = 3.0
+
+// shortPiece is the seconds that words before a pause can take at most to be
+// taken for the start of what's said after it.
+const shortPiece = 0.3
+
+// minCue is the seconds that a segment is shown for if the engine's times leave
+// it none.
+const minCue = 0.5
 
 // whisperReply is what whisper-server v1.9.6 sends as verbose_json, without
 // the fields that aren't used.
@@ -74,7 +83,14 @@ func parseWhisper(body []byte, language string) (transcript.Transcript, error) {
 	}
 	t.Text = strings.TrimSpace(text.String())
 	for i := range t.Segments {
-		t.Segments[i].ID = i
+		s := &t.Segments[i]
+		s.ID = i
+		if s.End <= s.Start {
+			s.End = s.Start + minCue
+			if i+1 < len(t.Segments) {
+				s.End = max(s.Start, min(s.End, t.Segments[i+1].Start))
+			}
+		}
 	}
 	return t, nil
 }
@@ -98,6 +114,7 @@ func splitSegment(s whisperSegment) ([]transcript.Segment, []transcript.Word) {
 
 	var segs []transcript.Segment
 	if complete && !isPunct(s.Text) {
+		moveShortPieces(words)
 		for i, w := range words {
 			if i == 0 || isPause(words[i-1].End, w.Start) {
 				segs = append(segs, transcript.Segment{Start: w.Start})
@@ -118,6 +135,36 @@ func splitSegment(s whisperSegment) ([]transcript.Segment, []transcript.Word) {
 	return segs, words
 }
 
+// moveShortPieces moves the words between two pauses, or before the first one,
+// behind the later pause if they take no longer than shortPiece and don't end a
+// sentence. The engine often puts the first words after a silence before it,
+// where they'd flash by as a segment of their own.
+func moveShortPieces(words []transcript.Word) {
+	first := 0 // word of the piece that ends before i
+	for i := 1; i < len(words); i++ {
+		if !isPause(words[i-1].End, words[i].Start) {
+			continue
+		}
+		if words[i-1].End-words[first].Start > shortPiece+0.001 || endsSentence(words[i-1].Word) {
+			first = i
+			continue
+		}
+		for j := first; j < i; j++ { // they are part of the next piece now
+			words[j].Start, words[j].End = words[i].Start, words[i].Start
+		}
+	}
+}
+
+// endsSentence reports whether s ends in a mark that ends a sentence, or in
+// closing quotes and brackets behind one.
+func endsSentence(s string) bool {
+	s = strings.TrimRightFunc(s, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.In(r, unicode.Pe, unicode.Pf, unicode.Pi) || r == '"' || r == '\''
+	})
+	r, _ := utf8.DecodeLastRuneInString(s)
+	return strings.ContainsRune(".!?…。！？", r)
+}
+
 // joinTokens makes words of a segment's tokens. A word starts at a leading
 // space, which it keeps, and at the first token. In a script without spaces it
 // also starts after a pause.
@@ -132,6 +179,10 @@ func splitSegment(s whisperSegment) ([]transcript.Segment, []transcript.Word) {
 func joinTokens(tokens []whisperToken) []transcript.Word {
 	var words []transcript.Word
 	pauses := map[int]pause{} // by the index of the word they are in
+	lastText := len(tokens) - 1
+	for lastText > 0 && isPunct(tokens[lastText].Word) {
+		lastText--
+	}
 	for i, t := range tokens {
 		if t.Start == nil || t.End == nil || *t.Start < 0 || *t.End < 0 {
 			return nil
@@ -149,7 +200,17 @@ func joinTokens(tokens []whisperToken) []transcript.Word {
 				w.End = end
 			}
 		case stretched && strings.ContainsFunc(t.Word, isUnspaced):
-			w.End = start // the next token starts a word
+			// Without spaces the word can be all that was said, so only the
+			// token is moved, to the side where movePaused would put a word.
+			if i == lastText && (n > 0 || !isPunct(w.Word)) {
+				w.End = start
+				break
+			}
+			if !isPunct(w.Word) {
+				words = append(words, transcript.Word{})
+				w = &words[n+1]
+			}
+			w.Start, w.End = end, end
 		default:
 			if isPause(w.End, start) {
 				if isPunct(w.Word) {
@@ -166,6 +227,9 @@ func joinTokens(tokens []whisperToken) []transcript.Word {
 		w.Word += t.Word
 	}
 	movePaused(words, pauses)
+	for i := range words { // the times of tokens can overlap a bit
+		words[i].End = max(words[i].Start, words[i].End)
+	}
 	return words
 }
 

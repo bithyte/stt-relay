@@ -86,12 +86,12 @@ func TestWhisperPauses(t *testing.T) {
 			words{{Word: "componentă", Start: 51.1, End: 51.5}}},
 		{"word across the pause",
 			tokens{tok(" Nu", 30, 30.3), tok(" este", 30.3, 51.1), tok(" singurul", 51.1, 51.5)},
-			segments{{ID: 0, Start: 30, End: 30.3, Text: "Nu"}, {ID: 1, Start: 51.1, End: 51.5, Text: "este singurul"}},
-			words{{Word: "Nu", Start: 30, End: 30.3}, {Word: "este", Start: 51.1, End: 51.1}, {Word: "singurul", Start: 51.1, End: 51.5}}},
+			segments{{ID: 0, Start: 51.1, End: 51.5, Text: "Nu este singurul"}},
+			words{{Word: "Nu", Start: 51.1, End: 51.1}, {Word: "este", Start: 51.1, End: 51.1}, {Word: "singurul", Start: 51.1, End: 51.5}}},
 		{"start of a word across the pause",
 			tokens{tok(" de", 30, 30.3), tok(" as", 30.3, 51.1), tok("emenea", 51.1, 51.5), tok(" să", 51.5, 52)},
-			segments{{ID: 0, Start: 30, End: 30.3, Text: "de"}, {ID: 1, Start: 51.1, End: 52, Text: "asemenea să"}},
-			words{{Word: "de", Start: 30, End: 30.3}, {Word: "asemenea", Start: 51.1, End: 51.5}, {Word: "să", Start: 51.5, End: 52}}},
+			segments{{ID: 0, Start: 51.1, End: 52, Text: "de asemenea să"}},
+			words{{Word: "de", Start: 51.1, End: 51.1}, {Word: "asemenea", Start: 51.1, End: 51.5}, {Word: "să", Start: 51.5, End: 52}}},
 		{"end of a word across the pause",
 			tokens{tok(" Po", 30, 30.3), tok("ate", 30.3, 51.1), tok(" doriți", 51.1, 51.5)},
 			segments{{ID: 0, Start: 51.1, End: 51.5, Text: "Poate doriți"}},
@@ -110,8 +110,70 @@ func TestWhisperPauses(t *testing.T) {
 			words{{Word: "♪", Start: 28, End: 53}}},
 		{"Chinese across the pause",
 			tokens{tok("你", 28, 30.3), tok("好", 30.3, 51.1), tok("世界", 51.1, 53)},
-			segments{{ID: 0, Start: 28, End: 30.3, Text: "你好"}, {ID: 1, Start: 51.1, End: 53, Text: "世界"}},
-			words{{Word: "你好", Start: 28, End: 30.3}, {Word: "世界", Start: 51.1, End: 53}}},
+			segments{{ID: 0, Start: 28, End: 30.3, Text: "你"}, {ID: 1, Start: 51.1, End: 53, Text: "好世界"}},
+			words{{Word: "你", Start: 28, End: 30.3}, {Word: "好世界", Start: 51.1, End: 53}}},
+		{"first Chinese token across the pause",
+			tokens{tok("好", 30.3, 51.1), tok("世界", 51.1, 53), tok("。", 53, 53)},
+			segments{{ID: 0, Start: 51.1, End: 53, Text: "好世界。"}},
+			words{{Word: "好世界。", Start: 51.1, End: 53}}},
+		{"last Chinese token across the pause",
+			tokens{tok("你", 28, 30.3), tok("好", 30.3, 51.1), tok("。", 51.1, 51.3)},
+			segments{{ID: 0, Start: 28, End: 30.3, Text: "你好。"}},
+			words{{Word: "你好。", Start: 28, End: 30.3}}},
+		{"only token across the pause",
+			tokens{tok(" Da", 30.3, 51.1)},
+			segments{{ID: 0, Start: 51.1, End: 51.6, Text: "Da"}},
+			words{{Word: "Da", Start: 51.1, End: 51.1}}},
+		{"sound across the pause",
+			tokens{tok(" [", 30.3, 30.3), tok("Music", 30.3, 51.1), tok("]", 51.1, 51.1)},
+			segments{{ID: 0, Start: 51.1, End: 51.6, Text: "[Music]"}},
+			words{{Word: "[Music]", Start: 51.1, End: 51.1}}},
+		{"one short word before the pause",
+			tokens{tok(" În", 82.41, 82.53), tok(" general", 82.53, 87.85), tok(" dou", 87.85, 88.05), tok("ă", 88.05, 88.11)},
+			segments{{ID: 0, Start: 87.85, End: 88.11, Text: "În general două"}},
+			words{{Word: "În", Start: 87.85, End: 87.85}, {Word: "general", Start: 87.85, End: 87.85}, {Word: "două", Start: 87.85, End: 88.11}}},
+		{"three short words before the pause",
+			tokens{tok(" Po", 155.35, 155.36), tok("ate", 155.35, 155.36), tok(" d", 155.35, 155.36), tok("ori", 155.35, 155.36), tok("ți", 155.35, 155.45),
+				tok(" de", 155.45, 155.55), tok(" as", 155.55, 176.83), tok("em", 176.83, 176.92), tok("ene", 176.92, 177.05), tok("a", 177.11, 177.17), tok(" să", 177.17, 177.29)},
+			segments{{ID: 0, Start: 176.83, End: 177.29, Text: "Poate doriți de asemenea să"}},
+			words{{Word: "Poate", Start: 176.83, End: 176.83}, {Word: "doriți", Start: 176.83, End: 176.83}, {Word: "de", Start: 176.83, End: 176.83},
+				{Word: "asemenea", Start: 176.83, End: 177.17}, {Word: "să", Start: 177.17, End: 177.29}}},
+		{"short words between two pauses",
+			tokens{tok(" Bine", 28, 29), tok(" și", 31.1, 31.2), tok(" apoi", 51.1, 51.5)},
+			segments{{ID: 0, Start: 28, End: 29, Text: "Bine"}, {ID: 1, Start: 51.1, End: 51.5, Text: "și apoi"}},
+			words{{Word: "Bine", Start: 28, End: 29}, {Word: "și", Start: 51.1, End: 51.1}, {Word: "apoi", Start: 51.1, End: 51.5}}},
+		{"short words before each of two pauses",
+			tokens{tok(" Și", 28, 28.2), tok(" apoi", 31.1, 31.3), tok(" nimic", 51.1, 51.5)},
+			segments{{ID: 0, Start: 51.1, End: 51.5, Text: "Și apoi nimic"}},
+			words{{Word: "Și", Start: 51.1, End: 51.1}, {Word: "apoi", Start: 51.1, End: 51.1}, {Word: "nimic", Start: 51.1, End: 51.5}}},
+		{"short sentence before the pause",
+			tokens{tok(" Da", 30, 30.1), tok(".", 30.1, 30.2), tok(" Bine", 51.1, 51.5)},
+			segments{{ID: 0, Start: 30, End: 30.2, Text: "Da."}, {ID: 1, Start: 51.1, End: 51.5, Text: "Bine"}},
+			words{{Word: "Da.", Start: 30, End: 30.2}, {Word: "Bine", Start: 51.1, End: 51.5}}},
+		{"short quoted sentence before the pause",
+			tokens{tok(" „", 30, 30), tok("Da", 30, 30.1), tok("!", 30.1, 30.2), tok("”)", 30.2, 30.2), tok(" Bine", 51.1, 51.5)},
+			segments{{ID: 0, Start: 30, End: 30.2, Text: "„Da!”)"}, {ID: 1, Start: 51.1, End: 51.5, Text: "Bine"}},
+			words{{Word: "„Da!”)", Start: 30, End: 30.2}, {Word: "Bine", Start: 51.1, End: 51.5}}},
+		{"longer words before the pause",
+			tokens{tok(" Nu", 30, 30.4), tok(" este", 51.1, 51.5)},
+			segments{{ID: 0, Start: 30, End: 30.4, Text: "Nu"}, {ID: 1, Start: 51.1, End: 51.5, Text: "este"}},
+			words{{Word: "Nu", Start: 30, End: 30.4}, {Word: "este", Start: 51.1, End: 51.5}}},
+		{"short word after longer speech",
+			tokens{tok(" Gata", 28, 29), tok(".", 29, 29.1), tok(" În", 29.9, 30), tok(" timpul", 51.1, 51.5)},
+			segments{{ID: 0, Start: 28, End: 30, Text: "Gata. În"}, {ID: 1, Start: 51.1, End: 51.5, Text: "timpul"}},
+			words{{Word: "Gata.", Start: 28, End: 29.1}, {Word: "În", Start: 29.9, End: 30}, {Word: "timpul", Start: 51.1, End: 51.5}}},
+		{"overlapping times before the pause",
+			tokens{tok(" fețele", 28, 29), tok(" acoper", 30.3, 30.3), tok("ite", 30.2, 51.1)},
+			segments{{ID: 0, Start: 28, End: 30.3, Text: "fețele acoperite"}},
+			words{{Word: "fețele", Start: 28, End: 29}, {Word: "acoperite", Start: 30.3, End: 30.3}}},
+		{"overlapping times after the pause",
+			tokens{tok(" as", 30.3, 51.1), tok("emenea", 50.9, 51), tok(" să", 51.1, 51.5)},
+			segments{{ID: 0, Start: 51.1, End: 51.5, Text: "asemenea să"}},
+			words{{Word: "asemenea", Start: 51.1, End: 51.1}, {Word: "să", Start: 51.1, End: 51.5}}},
+		{"token that ends before it starts",
+			tokens{tok(" unu", 30.3, 30.2), tok(" doi", 30.3, 31)},
+			segments{{ID: 0, Start: 30.3, End: 31, Text: "unu doi"}},
+			words{{Word: "unu", Start: 30.3, End: 30.3}, {Word: "doi", Start: 30.3, End: 31}}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			text := ""
@@ -124,6 +186,24 @@ func TestWhisperPauses(t *testing.T) {
 			if want := strings.TrimSpace(text); got.Text != want {
 				t.Errorf("text %q, want %q", got.Text, want)
 			}
+		})
+	}
+}
+
+// A segment without length gets half a second, or less if the next one starts
+// before that.
+func TestWhisperSegmentWithoutLength(t *testing.T) {
+	stretched := whisperSegment{Start: 30, End: 52, Text: " Da", Words: []whisperToken{tok(" Da", 30.25, 51)}}
+	for _, tt := range []struct{ next, want float64 }{
+		{52, 51.5},
+		{51.25, 51.25},
+		{51, 51},
+		{50.75, 51}, // overlapping
+	} {
+		got := whisper(t, stretched, whisperSegment{Start: tt.next, End: 53, Text: " bine", Words: []whisperToken{tok(" bine", tt.next, 53)}})
+		wantSegments(t, got.Segments, []transcript.Segment{
+			{ID: 0, Start: 51, End: tt.want, Text: "Da"},
+			{ID: 1, Start: tt.next, End: 53, Text: "bine"},
 		})
 	}
 }
