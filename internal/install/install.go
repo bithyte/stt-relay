@@ -150,7 +150,7 @@ func Run(ctx context.Context, o Options) (config.Config, error) {
 			return none, err
 		}
 	}
-	// Hashing and unpacking don't watch ctx.
+	// Unpacking and checking an installed dir don't watch ctx.
 	if err := ctx.Err(); err != nil {
 		return none, err
 	}

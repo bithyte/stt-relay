@@ -9,7 +9,6 @@ import (
 	"io"
 	"os"
 	"strings"
-	"sync"
 
 	"github.com/bithyte/stt-relay/internal/client"
 	"github.com/bithyte/stt-relay/internal/engine"
@@ -60,7 +59,7 @@ func runTranscribe(ctx context.Context, args []string, e env, stderr io.Writer) 
 	var local *localEngine
 	b.Start = func(ctx context.Context) (client.Transcriber, error) {
 		fmt.Fprintf(stderr, "starting %s with model %s\n", c.Engine, c.ModelName)
-		output := &tailLog{}
+		output := &engine.LogTail{}
 		sup, err := server.NewSupervisor(ctx, c, output)
 		if err != nil {
 			return nil, err // it quotes the output
@@ -100,11 +99,11 @@ func checkFlags(serverURL, token, engineName, path, model, language string) erro
 // about the file.
 type localEngine struct {
 	*server.Supervisor
-	output *tailLog
+	output *engine.LogTail
 }
 
 func (l *localEngine) Transcribe(ctx context.Context, in engine.Input) (transcript.Transcript, error) {
-	l.output.clear()
+	l.output.Clear()
 	t, err := l.Supervisor.Transcribe(ctx, in)
 	output := l.output.String()
 	if err == nil || output == "" {
@@ -116,35 +115,4 @@ func (l *localEngine) Transcribe(ctx context.Context, in engine.Input) (transcri
 	default:
 		return t, fmt.Errorf("%w\nthe engine's last output:\n%s", err, output)
 	}
-}
-
-// tailLog keeps the last lines of a log that gets one line per Write, as
-// engine.Start's does.
-type tailLog struct {
-	mu    sync.Mutex
-	lines []string
-}
-
-const tailLines = 20
-
-func (l *tailLog) Write(p []byte) (int, error) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.lines = append(l.lines, string(p))
-	if len(l.lines) > tailLines {
-		l.lines = l.lines[1:]
-	}
-	return len(p), nil
-}
-
-func (l *tailLog) clear() {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.lines = nil
-}
-
-func (l *tailLog) String() string {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return strings.Join(l.lines, "")
 }

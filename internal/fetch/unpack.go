@@ -3,6 +3,7 @@ package fetch
 import (
 	"archive/tar"
 	"compress/gzip"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -154,7 +155,7 @@ func Verify(dir string) error {
 		return err
 	}
 	for _, e := range entries {
-		got, err := hashFile(e.path)
+		got, err := HashFile(context.Background(), e.path)
 		if err != nil {
 			return err
 		}

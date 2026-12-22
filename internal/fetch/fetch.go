@@ -45,7 +45,7 @@ func (e *badDownloadError) Unwrap() error { return &e.mismatch }
 // doesn't is left alone and reported as a *MismatchError. progress gets a
 // line of text now and then; it may be nil.
 func File(ctx context.Context, url, sha256, dest string, progress io.Writer) error {
-	got, err := hashFile(dest)
+	got, err := HashFile(ctx, dest)
 	switch {
 	case err == nil && got == sha256:
 		return nil
@@ -205,14 +205,16 @@ func removeStale(prefix string) {
 	}
 }
 
-func hashFile(path string) (string, error) {
+// HashFile returns the sha256 of a file, in hex. A model takes a while, so it
+// stops when ctx is done.
+func HashFile(ctx context.Context, path string) (string, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return "", err
 	}
 	defer f.Close()
 	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
+	if _, err := io.Copy(h, &ctxReader{ctx, f}); err != nil {
 		return "", err
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil

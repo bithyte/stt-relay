@@ -4,9 +4,7 @@ package doctor
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/binary"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -24,10 +22,7 @@ import (
 	"github.com/bithyte/stt-relay/internal/lock"
 )
 
-const (
-	ffmpegWait  = 30 * time.Second // for ffmpeg -version
-	outputLines = 20               // of the engine's output, quoted if the self-test fails
-)
+const ffmpegWait = 30 * time.Second // for ffmpeg -version
 
 var errNotRun = errors.New("not run")
 
@@ -99,7 +94,7 @@ func (r *report) check(name, detail string, err error) {
 // checkEngine starts the engine and, with it, checks the GPU and transcribes a
 // second of silence.
 func (r *report) checkEngine(c config.Config, engineErr, ffmpegErr error) {
-	output := &tail{}
+	output := &engine.LogTail{}
 	var p *engine.Process
 	var err error
 	if engineErr != nil {
@@ -135,9 +130,9 @@ func (r *report) checkEngine(c config.Config, engineErr, ffmpegErr error) {
 	}
 	err = selfTest(r.ctx, p)
 	if err != nil {
-		p.Stop() // then output is complete, and nobody writes to it
-		if len(output.lines) > 0 {
-			err = fmt.Errorf("%w\nthe engine's last output:\n%s", err, strings.Join(output.lines, ""))
+		p.Stop() // then output is complete
+		if text := output.String(); text != "" {
+			err = fmt.Errorf("%w\nthe engine's last output:\n%s", err, text)
 		}
 	}
 	r.check("self-test", "transcribed 1 s of silence", err)
@@ -230,33 +225,15 @@ func checkModel(ctx context.Context, key, path string, models []lock.Model) (det
 	if i < 0 {
 		return path + " (not pinned in models.lock, so its content isn't checked)", nil
 	}
-	f, err := os.Open(path)
+	got, err := fetch.HashFile(ctx, path)
 	if err != nil {
 		return "", err
 	}
-	defer f.Close()
-	h := sha256.New()
-	if _, err := io.Copy(h, &ctxReader{ctx, f}); err != nil {
-		return "", err
-	}
-	if got := hex.EncodeToString(h.Sum(nil)); got != models[i].SHA256 {
+	if got != models[i].SHA256 {
 		err := &fetch.MismatchError{Path: path, Want: models[i].SHA256, Got: got}
 		return "", fmt.Errorf("%w; remove it and run install again", err)
 	}
 	return path, nil
-}
-
-// ctxReader stops the hashing of a model, which takes a while, when ctx ends.
-type ctxReader struct {
-	ctx context.Context
-	r   io.Reader
-}
-
-func (r *ctxReader) Read(p []byte) (int, error) {
-	if err := r.ctx.Err(); err != nil {
-		return 0, err
-	}
-	return r.r.Read(p)
 }
 
 // checkFFmpeg runs the ffmpeg in ffmpeg_dir, whose files must have passed their
@@ -329,16 +306,4 @@ func silence() []byte {
 	b = le.AppendUint16(b, 8*sampleBytes)    // bits per sample
 	b = le.AppendUint32(append(b, "data"...), size)
 	return append(b, make([]byte, size)...)
-}
-
-// tail keeps the last lines of an engine's output, which engine.Start writes a
-// line at a time. Read them only after Stop.
-type tail struct{ lines []string }
-
-func (t *tail) Write(p []byte) (int, error) {
-	t.lines = append(t.lines, string(p))
-	if len(t.lines) > outputLines {
-		t.lines = t.lines[1:]
-	}
-	return len(p), nil
 }
