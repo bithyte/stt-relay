@@ -12,6 +12,7 @@ test:
 
 # Needs an install in dist/xdg, made with HOME, XDG_DATA_HOME and XDG_CONFIG_HOME
 # set as below: stt-relay install --engine $(ENGINE) --engines-lock dist/engines.lock
+# RO_CLIP is a clip in Romanian; without it that test skips.
 # On macOS only HOME counts. GOCACHE and GOPATH are set because they follow HOME.
 integration: build
 	@case "$(ENGINE)" in whisper|parakeet) ;; *) echo "set ENGINE to whisper or parakeet"; exit 1;; esac
