@@ -31,9 +31,10 @@ jobs:
           cache: false # there are no modules to cache
       - run: make fmt test
 
-  # Installs parakeet from archives built here and transcribes with it, on the CPU: hosted
-  # runners have only a paravirtual Metal device. A pull request's own run covers its branch.
-  parakeet-macos:
+  # Builds the macOS archives and transcribes with both engines, with parakeet as installed
+  # from them. All on the CPU: hosted runners have only a paravirtual Metal device. A pull
+  # request's own run covers its branch.
+  engines-macos:
     if: github.event_name == 'pull_request' || github.ref_name == 'main' || github.ref_type == 'tag'
     runs-on: macos-15
     timeout-minutes: 60
@@ -67,10 +68,18 @@ jobs:
       - name: Build ffmpeg
         if: steps.ffmpeg.outputs.cache-hit != 'true'
         run: scripts/build-ffmpeg-macos.sh dist/ffmpeg
-      - name: Check parakeet's libraries and signatures
+      - name: Unpack
         run: |
-          go run scripts/unpack.go dist/engine/parakeet-*.tar.gz dist/unpacked/parakeet
+          for archive in dist/engine/*.tar.gz dist/ffmpeg/*.tar.gz; do
+            name=${archive##*/}
+            go run scripts/unpack.go "$archive" "dist/unpacked/${name%%-*}"
+          done
+      - name: Check the engines' libraries and signatures
+        run: |
+          scripts/check-libs.sh dist/unpacked/whisper
           scripts/check-libs.sh dist/unpacked/parakeet
+      - name: Transcribe with whisper
+        run: scripts/smoke-engine.sh dist/unpacked/whisper dist/unpacked/ffmpeg
       - name: Install
         run: |
           mkdir dist/archives
