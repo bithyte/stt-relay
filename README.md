@@ -16,11 +16,9 @@ parakeet is Linux only until parakeet-server publishes macOS and Windows builds
 
 ## Status
 
-No release is published yet, so for now you have to [build from source](#building-from-source). That works on Linux
-only: on macOS and Windows there's no engine to install until there's a release.
-
-Tested on Linux, with an Intel Arc integrated GPU (Vulkan) and on the CPU. The macOS and Windows builds exist only as
-jobs in CI, which hasn't run yet, so they're untested. Also not tried yet: the `large-v3` model, `serve` across a LAN,
+Tested on Linux, with an Intel Arc integrated GPU (Vulkan) and on the CPU. The macOS build has only transcribed a short
+clip in CI, on the CPU, so Metal is untested. The Windows build has never run: it needs an NVIDIA driver, which CI
+doesn't have, so only its libraries are checked there. Also not tried yet: the `large-v3` model, `serve` across a LAN,
 and a lecture of several hours.
 
 ## Install
