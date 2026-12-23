@@ -8,18 +8,17 @@ and transcribes files with them, either directly or through a `stt-relay serve` 
 |---|---|---|
 | `linux-x64-vulkan` | Linux x86-64, GPU through Vulkan | whisper, parakeet |
 | `linux-x64-cpu` | Linux x86-64 | whisper, parakeet |
-| `darwin-arm64-metal` | macOS on Apple silicon | whisper |
+| `darwin-arm64-metal` | macOS on Apple silicon | whisper, parakeet |
 | `windows-x64-cuda12` | Windows x86-64 with an NVIDIA card | whisper |
 
-parakeet is Linux only until parakeet-server publishes macOS and Windows builds
-([parakeet-server#3](https://github.com/bithyte/parakeet-server/issues/3)).
+There's no parakeet build for Windows here yet, and `install` refuses it.
 
 ## Status
 
-Tested on Linux, with an Intel Arc integrated GPU (Vulkan) and on the CPU. The macOS build has only transcribed a short
-clip in CI, on the CPU, so Metal is untested. The Windows build has never run: it needs an NVIDIA driver, which CI
-doesn't have, so only its libraries are checked there. Also not tried yet: the `large-v3` model, `serve` across a LAN,
-and a lecture of several hours.
+Tested on Linux, with an Intel Arc integrated GPU (Vulkan) and on the CPU. On macOS both engines have only transcribed
+short clips in CI, on the CPU, so Metal is untested on a real GPU. The Windows build has never run: it needs an NVIDIA
+driver, which CI doesn't have, so only its libraries are checked there. Also not tried yet: the `large-v3` model,
+`serve` across a LAN, and a lecture of several hours.
 
 ## Install
 
@@ -268,16 +267,23 @@ engine dies, the next request starts another; after 3 failed starts `serve` exit
 
 ## Building from source
 
-You need Go 1.24 or newer and make, and podman to build the engines, which works for Linux only.
+You need Go 1.24 or newer and make. The engines for Linux are built with podman, those for macOS on an ARM Mac.
 
 ```sh
 make build test                             # bin/stt-relay; the tests need no engine or model
 make engines TARGET=linux-x64-vulkan        # or linux-x64-cpu; builds in a podman container, into dist/
 ```
 
+On a Mac, with Xcode's command line tools and cmake, this builds the engines and ffmpeg:
+
+```sh
+scripts/build-engine.sh darwin-arm64-metal dist
+scripts/build-ffmpeg-macos.sh dist
+```
+
 A source build has no engine pins until `internal/lock/engines.lock` is filled, so `install` needs `--engines-lock`.
-The pins of the engines and of ffmpeg then come from that file, not from the binary. To make it from your own builds,
-on Linux:
+The pins of the engines and of ffmpeg then come from that file, not from the binary. To make it from your own builds
+(the first line is for Linux, where ffmpeg isn't built):
 
 ```sh
 scripts/fetch-ffmpeg.sh linux-x64 dist
