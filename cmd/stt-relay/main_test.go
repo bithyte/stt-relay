@@ -120,7 +120,7 @@ func TestExitCodes(t *testing.T) {
 		{name: "unsupported machine", args: "install --engine whisper --model small",
 			change: func(e *env) { e.detect = broken }, code: 1, want: "NVIDIA"},
 		{name: "unknown target", args: "install --engine whisper --model small --target amiga", code: 2, want: "linux-x64-vulkan"},
-		{name: "parakeet on mac", args: "install --engine parakeet --target darwin-arm64-metal", code: 1, want: "issues/3"},
+		{name: "parakeet on Windows", args: "install --engine parakeet --target windows-x64-cuda12", code: 1, want: "no parakeet build for Windows"},
 		{name: "no pins", args: "install --engine whisper --model small",
 			change: func(e *env) { e.engines = nil }, code: 1, want: "--engines-lock"},
 		{name: "no lock file", args: "install --engine whisper --model small --engines-lock nope.lock", code: 1, want: "nope.lock"},
