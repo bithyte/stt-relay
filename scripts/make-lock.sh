@@ -17,7 +17,7 @@ sha256() {
 
 # Targets and versions have dashes too, so a name can't just be split.
 known="whisper-linux-x64-vulkan whisper-linux-x64-cpu whisper-darwin-arm64-metal whisper-windows-x64-cuda12
-parakeet-linux-x64-vulkan parakeet-linux-x64-cpu
+parakeet-linux-x64-vulkan parakeet-linux-x64-cpu parakeet-darwin-arm64-metal
 ffmpeg-linux-x64 ffmpeg-darwin-arm64 ffmpeg-windows-x64"
 
 lines="" seen=" "

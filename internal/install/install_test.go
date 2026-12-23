@@ -232,18 +232,22 @@ func TestInstallWhisper(t *testing.T) {
 }
 
 func TestInstallParakeet(t *testing.T) {
-	f := newFixture(t, "linux-x64-cpu")
-	f.o.Engine, f.o.Model = "parakeet", "" // the only model is the default
-	f.o.ConfigPath = filepath.Join(t.TempDir(), "parakeet.json")
-	c := f.run(t)
-	if c.ModelName != "tdt" || c.VADModel != "" || c.Port != 8766 || c.Version != "p1" {
-		t.Errorf("got %+v", c)
+	for _, target := range []string{"linux-x64-vulkan", "linux-x64-cpu", "darwin-arm64-metal"} {
+		t.Run(target, func(t *testing.T) {
+			f := newFixture(t, target)
+			f.o.Engine, f.o.Model = "parakeet", "" // the only model is the default
+			f.o.ConfigPath = filepath.Join(t.TempDir(), "parakeet.json")
+			c := f.run(t)
+			if c.Target != target || c.ModelName != "tdt" || c.VADModel != "" || c.Port != 8766 || c.Version != "p1" {
+				t.Errorf("got %+v", c)
+			}
+			wantContent(t, c.EngineBin, "parakeet binary")
+			if filepath.Base(c.EngineBin) != "parakeet-server" {
+				t.Errorf("binary %s", c.EngineBin)
+			}
+			f.wantRequests(t, 3)
+		})
 	}
-	wantContent(t, c.EngineBin, "parakeet binary")
-	if filepath.Base(c.EngineBin) != "parakeet-server" {
-		t.Errorf("binary %s", c.EngineBin)
-	}
-	f.wantRequests(t, 3)
 }
 
 func TestInstallRelativeDataDir(t *testing.T) {
@@ -430,10 +434,10 @@ func TestInstallCancelled(t *testing.T) {
 	wantAbsent(t, f.o.ConfigPath)
 }
 
-func TestParakeetOnMac(t *testing.T) {
-	f := newFixture(t, "darwin-arm64-metal")
+func TestParakeetOnWindows(t *testing.T) {
+	f := newFixture(t, "windows-x64-cuda12")
 	f.o.Engine, f.o.Model = "parakeet", ""
-	f.fail(t, "Linux", "bithyte/parakeet-server/issues/3")
+	f.fail(t, "no parakeet build for Windows", "--engine whisper")
 	f.wantRequests(t, 0)
 }
 

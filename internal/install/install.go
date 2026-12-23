@@ -177,9 +177,8 @@ func checkTarget(engine, target string) error {
 	if !slices.Contains(platform.Targets, target) {
 		return usageError(fmt.Sprintf("unknown target %q, the targets are %s", target, strings.Join(platform.Targets, ", ")))
 	}
-	if engine == "parakeet" && !strings.HasPrefix(target, "linux-") {
-		return errors.New("parakeet runs only on Linux for now: parakeet-server publishes no macOS or " +
-			"Windows builds, see https://github.com/bithyte/parakeet-server/issues/3")
+	if engine == "parakeet" && strings.HasPrefix(target, "windows-") {
+		return errors.New("there is no parakeet build for Windows yet, use --engine whisper")
 	}
 	return nil
 }

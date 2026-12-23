@@ -64,7 +64,7 @@ jobs:
           path: dist/*.tar.gz
           key: engine-v${{ env.ENGINE_CACHE }}-${{ matrix.target }}-${{ matrix.os }}-go${{ env.ENGINE_GO }}-${{ hashFiles('scripts/**', 'patches/**') }}
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        if: steps.cache.outputs.cache-hit != 'true' && runner.os == 'Linux'
+        if: steps.cache.outputs.cache-hit != 'true' && runner.os != 'Windows'
         with:
           go-version: ${{ env.ENGINE_GO }}
           cache: false
@@ -175,12 +175,13 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           scripts/check-libs.sh dist/unpacked/whisper
+          scripts/check-libs.sh dist/unpacked/parakeet
           scripts/check-libs.sh dist/unpacked/ffmpeg
       - name: Transcribe on the CPU
         if: runner.os != 'Windows'
         run: scripts/smoke-engine.sh dist/unpacked/whisper dist/unpacked/ffmpeg
       - name: Start parakeet-server
-        if: runner.os == 'Linux'
+        if: runner.os != 'Windows'
         run: dist/unpacked/parakeet/parakeet-server --version
       - name: Start ffmpeg
         if: runner.os == 'Windows'
@@ -212,7 +213,7 @@ jobs:
       - name: Write engines.lock
         run: |
           for build in whisper-{linux-x64-cpu,linux-x64-vulkan,darwin-arm64-metal,windows-x64-cuda12} \
-            parakeet-linux-x64-{cpu,vulkan} ffmpeg-{linux-x64,darwin-arm64,windows-x64}; do
+            parakeet-{linux-x64-cpu,linux-x64-vulkan,darwin-arm64-metal} ffmpeg-{linux-x64,darwin-arm64,windows-x64}; do
             ls "dist/$build"-*.tar.gz
           done
           scripts/make-lock.sh "https://github.com/bithyte/stt-relay/releases/download/$TAG" dist >dist/engines.lock

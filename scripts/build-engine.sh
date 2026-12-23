@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # build-engine.sh TARGET OUTDIR
-# Builds whisper-server, and parakeet-server on Linux, from the pinned sources
-# and writes OUTDIR/ENGINE-TARGET-VERSION.tar.gz. It needs git, cmake, a C++
-# compiler, for Vulkan glslc and the Vulkan headers, and for parakeet Go. On
+# Builds whisper-server, and parakeet-server except on Windows, from the pinned
+# sources and writes OUTDIR/ENGINE-TARGET-VERSION.tar.gz. It needs git, cmake, a
+# C++ compiler, for Vulkan glslc and the Vulkan headers, and for parakeet Go. On
 # Windows it runs in Git Bash, started from a prompt where vcvars64.bat ran, and
 # needs Ninja and what install-cuda.ps1 installs.
 # JOBS sets how many compilers run at once.
@@ -23,7 +23,8 @@ case $target in
 linux-x64-cpu) flags=() ;;
 linux-x64-vulkan) flags=(-DGGML_VULKAN=ON) ;;
 darwin-arm64-metal)
-	flags=(-DGGML_METAL=ON -DGGML_METAL_EMBED_LIBRARY=ON -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0)
+	flags=(-DGGML_METAL=ON -DGGML_METAL_EMBED_LIBRARY=ON)
+	export MACOSX_DEPLOYMENT_TARGET=14.0 # for cmake, and for cgo in parakeet-server
 	rpath=@loader_path
 	;;
 windows-x64-cuda12)
@@ -87,11 +88,11 @@ windows-*)
 *) "$scripts/package.sh" "$archive" "$libs" "$libs/whisper-server" "$work/LICENSE.whisper.cpp" ;;
 esac
 
-case $target in linux-*) ;; *) exit 0 ;; esac # parakeet-server is Linux only
+case $target in windows-*) exit 0 ;; esac # no parakeet-server there yet
 cmake --build "$whisper/build" --config Release -j "$jobs" --target parakeet
 checkout "$PARAKEET_REPO" "$PARAKEET_COMMIT" "$parakeet"
-# shellcheck disable=SC2016
-make -C "$parakeet" build WHISPER_CPP_DIR="$whisper" RPATH='$$ORIGIN'
+# make wants $$ for a $.
+make -C "$parakeet" build WHISPER_CPP_DIR="$whisper" RPATH="${rpath/\$/\$\$}"
 # It uses whisper.cpp's libraries, so it carries both licenses.
 cp "$parakeet/LICENSE" "$work/LICENSE.parakeet-server"
 "$scripts/package.sh" "$outdir/parakeet-$target-$PARAKEET_VERSION.tar.gz" "$libs" \
