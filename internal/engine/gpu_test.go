@@ -8,6 +8,7 @@ import (
 
 func TestParseGPU(t *testing.T) {
 	const parakeet = "parakeet-server: 2026/12/22 10:00:00 libparakeet 1.9.6, "
+	const mac = "devices [MTL0 (Apple Paravirtual device) BLAS (Accelerate) CPU (Apple M1 (Virtual))]"
 	tests := []struct {
 		name, engine, log, want string
 	}{
@@ -25,6 +26,11 @@ func TestParseGPU(t *testing.T) {
 			"gpu=on device=1, devices [Vulkan0 (Intel(R) Arc) Vulkan1 (NVIDIA) CPU (x)], n_audio_ctx 5000\n", "Vulkan1"},
 		{"parakeet, no such GPU", "parakeet", parakeet + "gpu=on device=1, devices [Vulkan0 (a) CPU (x)], n_audio_ctx 5000\n", ""},
 		{"parakeet with only a CPU", "parakeet", parakeet + "gpu=on device=0, devices [CPU (x)], n_audio_ctx 5000\n", ""},
+		// The first is the line of a GitHub runner, the other two are made from it.
+		{"parakeet on Metal", "parakeet", parakeet + "gpu=on device=0, " + mac + ", n_audio_ctx 5000, loaded in 28.18 s\n", "MTL0"},
+		{"parakeet on a Mac, no such GPU", "parakeet", parakeet + "gpu=on device=1, " + mac + ", n_audio_ctx 5000\n", ""},
+		{"parakeet on a Mac without Metal", "parakeet", parakeet +
+			"gpu=on device=0, devices [BLAS (Accelerate) CPU (Apple M1 (Virtual))], n_audio_ctx 5000\n", ""},
 		{"parakeet with the GPU off", "parakeet", parakeet + "gpu=off, devices [Vulkan0 (a) CPU (x)], n_audio_ctx 5000\n", ""},
 		{"parakeet, no devices", "parakeet", parakeet + "gpu=on device=0, devices [], n_audio_ctx 5000\n", ""},
 	}

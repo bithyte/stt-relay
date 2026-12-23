@@ -57,7 +57,7 @@ func parakeetGPU(logText string) string {
 			continue
 		}
 		for _, name := range deviceNames(list) {
-			if name == "CPU" {
+			if name == "CPU" || name == "BLAS" { // BLAS is Accelerate on macOS, on the CPU
 				continue
 			}
 			if n == 0 {

@@ -83,33 +83,6 @@ jobs:
           jq -e '.target == "darwin-arm64-metal"' "$config"
           jq '.gpu = false' "$config" >dist/parakeet.json
           cp dist/parakeet.json "$config"
-      - name: Try the GPU
-        run: |
-          export HOME=$PWD/dist/xdg/home
-          config="$HOME/Library/Application Support/stt-relay/parakeet.json"
-          bin=$(jq -r .engine_bin "$config") model=$(jq -r .model "$config")
-          PATH=$(jq -r .ffmpeg_dir "$config"):$PATH
-          for flags in --gpu-device=0 --no-gpu; do
-            echo "=== $flags"
-            "$bin" --model "$model" --threads 3 --port 9911 $flags --verbose >dist/try.log 2>&1 &
-            pid=$!
-            for ((i = 0; i < 180; i++)); do
-              kill -0 $pid 2>/dev/null || break
-              ! grep -q 'listening on' dist/try.log || break
-              sleep 1
-            done
-            kill $pid 2>/dev/null || true
-            wait $pid && echo "exit 0" || echo "exit $?"
-            grep -v 'ggml_metal_library_compile\|: loaded kernel' dist/try.log | tail -n 150
-          done
-          jq '.gpu = true' "$config" >dist/gpu.json
-          echo "=== doctor and transcribe with the GPU on"
-          for args in "doctor --config dist/gpu.json"; do
-            perl -e 'alarm 600; exec @ARGV' bin/stt-relay $args || echo "exit $?"
-          done
-          scripts/download.sh "$(. scripts/versions.env; echo $JFK_URL)" "$(. scripts/versions.env; echo $JFK_SHA256)" dist/cache/jfk.wav
-          perl -e 'alarm 600; exec @ARGV' bin/stt-relay transcribe --config dist/gpu.json --out dist/gpu-out dist/cache/jfk.wav || echo "exit $?"
-          cat dist/gpu-out/*.txt || true
       - name: Run doctor
         run: HOME=$PWD/dist/xdg/home bin/stt-relay doctor --engine parakeet
       - name: Transcribe, locally and through serve
