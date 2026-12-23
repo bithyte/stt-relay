@@ -1,13 +1,10 @@
 name: Release
 
-# Pushing a v* tag builds everything and ends in a draft release. Started by hand,
-# on a branch or a tag, it does the same without the release. From main that also
-# fills the cache for the next tag: a tag can use main's cache, but not another
-# tag's.
+# Only pushing a v* tag starts this. It builds everything and ends in a draft release.
+# The caches only help when the same tag runs again: a tag can't use another tag's.
 on:
   push:
     tags: ['v*']
-  workflow_dispatch:
 
 permissions:
   contents: read
@@ -259,7 +256,6 @@ jobs:
 
   draft:
     needs: assemble
-    if: github.event_name == 'push' # which is only for tags
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
